@@ -126,7 +126,7 @@ Measured on an Apple M3 Pro with everything running:
 | Free disk | **6 GB**: images 1.7 GB, model 2.5 GB, Maven dependencies about 0.5 GB, plus headroom | 10 GB |
 | Software | Java 21, Maven 3.8+, Docker Desktop with Compose v2, Ollama | same |
 
-To use a different Ollama model, run `make agent MODEL=<name>`; see [model choices](docs/SETUP.md#4-choosing-the-model).
+To use a different Ollama model, run `make agent MODEL=<name>`. Which model fits your Mac's memory, how to switch, and how to use less memory: [docs/SETUP.md](docs/SETUP.md#which-model-for-your-macs-memory).
 
 ## Model and token usage
 

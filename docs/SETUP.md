@@ -72,6 +72,37 @@ The full list of commands, APIs and settings is in [REFERENCE.md](REFERENCE.md).
 
 The first model call after a restart can take 10-30 s while Ollama loads the model into memory.
 
+### Which model for your Mac's memory
+
+| Your RAM | Chat model | Memory while loaded | Status |
+|---|---|---|---|
+| 8 GB | `qwen3:1.7b` | about 2.5 GB (estimate) | untested here; expect weaker fixes and more failed structured answers |
+| **16 GB** | **`qwen3:4b-instruct`** (default) | **3.9 GB** (measured, 8k context) | all results in the README use it |
+| 24-32 GB | `qwen3:8b` | about 6.5 GB (estimate) | untested here; likely better at multi-step fixes |
+| 36 GB+ | `qwen3:14b` | about 11 GB (estimate) | untested here |
+
+Always also pull `nomic-embed-text` (0.3 GB) for runbook RAG. Avoid the plain `qwen3:4b` tag: it is a thinking-only build, 30-80 s per answer instead of about 3 s.
+
+The whole project uses about 5.3 GB with the default model, so a 16 GB Mac has room for macOS and a browser. Run one project at a time and quit Docker Desktop when you're done.
+
+### Switching models
+
+`ollama pull <model>` downloads a model once for the whole Mac; every project shares it, and pulling doesn't switch anything. Choosing the model is per project:
+
+| Scope | How |
+|---|---|
+| one run | `make start MODEL=qwen3:1.7b` (or `make agent MODEL=…`) |
+| one terminal window | `export BR_MODEL=qwen3:1.7b`, then `make start` |
+| every terminal | add `export BR_MODEL=qwen3:1.7b` to `~/.zshrc`; delete the line to go back to the default |
+
+### Using less memory
+
+| Setting | Effect |
+|---|---|
+| Ollama unloads an idle model after 5 minutes | `ollama stop qwen3:4b-instruct` frees it immediately; `OLLAMA_KEEP_ALIVE=1m` unloads sooner |
+| `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` | roughly halves the memory used by the context window; set them where the Ollama server starts (`OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve`, or `launchctl setenv …` then `brew services restart ollama`) |
+| Docker Desktop → Settings → Resources | 4 GB is enough for the shop |
+
 ## 5. Corporate networks
 
 Company laptops often route traffic through a proxy, rewrite TLS with a company certificate, or require an internal package mirror (for example Artifactory or Nexus). Blast Radius needs the network only during setup: the Maven build, the Docker image pulls and `ollama pull`. Running the shop, the agent and the evals is entirely local.
