@@ -1,0 +1,71 @@
+name: blast-radius
+
+# The GameDay target: checkout -> (toxiproxy) -> payments, and checkout -> (toxiproxy) -> postgres.
+# Every dependency call goes through Toxiproxy, so faults are injected without touching the services.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5433:5432"   # host access for the knowledge base (RAG); the shop itself goes through toxiproxy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "8474:8474"   # Toxiproxy API, used only by the Blast Radius MCP server
+
+  payments:
+    build: ../shop
+    image: blast-radius/shop:dev
+    environment:
+      SPRING_PROFILES_ACTIVE: payments
+    ports:
+      - "8083:8080"
+
+  checkout:
+    image: blast-radius/shop:dev
+    environment:
+      SPRING_PROFILES_ACTIVE: checkout
+      SHOP_PAYMENTS_URL: http://toxiproxy:18080
+      SHOP_DB_URL: jdbc:postgresql://toxiproxy:15432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_started
+      payments:
+        condition: service_started
+    ports:
+      - "8081:8080"
+
+  loadgen:
+    image: blast-radius/shop:dev
+    environment:
+      SPRING_PROFILES_ACTIVE: loadgen
+      SHOP_LOADGEN_TARGET: http://checkout:8080
+      SHOP_LOADGEN_RPS: "25"
+    depends_on:
+      - checkout
+    ports:
+      - "8082:8080"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2h"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"

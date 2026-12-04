@@ -1,0 +1,31 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: blast-radius-mcp
+  ai:
+    mcp:
+      server:
+        name: blast-radius
+        version: 0.1.0
+        protocol: streamable
+        type: sync
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+blast-radius:
+  toxiproxy-url: ${BR_TOXIPROXY_URL:http://localhost:8474}
+  prometheus-url: ${BR_PROMETHEUS_URL:http://localhost:9090}
+  services:
+    checkout: ${BR_CHECKOUT_URL:http://localhost:8081}
+    payments: ${BR_PAYMENTS_URL:http://localhost:8083}
+  guard:
+    max-duration-seconds: 300
+    default-abort-error-rate: 0.25
+    max-abort-error-rate: 0.5
+    max-injections-per-ten-minutes: 5

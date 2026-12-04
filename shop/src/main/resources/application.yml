@@ -1,0 +1,79 @@
+server:
+  port: 8080
+  tomcat:
+    mbeanregistry:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  prometheus:
+    metrics:
+      export:
+        step: 5s
+
+logging:
+  level:
+    root: INFO
+    org.springframework: WARN
+    org.apache: WARN
+
+---
+spring:
+  config:
+    activate:
+      on-profile: checkout
+  datasource:
+    url: ${SHOP_DB_URL:jdbc:postgresql://localhost:5432/shop}
+    username: shop
+    password: ${SHOP_DB_PASSWORD:shop}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 2000
+  sql:
+    init:
+      mode: always
+server:
+  tomcat:
+    # Small on purpose: a slow dependency exhausts these threads within seconds, as in production.
+    threads:
+      max: 40
+    accept-count: 50
+shop:
+  service-name: checkout
+  payments-url: ${SHOP_PAYMENTS_URL:http://localhost:8083}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: payments
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
+shop:
+  service-name: payments
+
+---
+spring:
+  config:
+    activate:
+      on-profile: loadgen
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
+shop:
+  service-name: loadgen
+  loadgen:
+    target: ${SHOP_LOADGEN_TARGET:http://localhost:8081}
+    rps: ${SHOP_LOADGEN_RPS:20}

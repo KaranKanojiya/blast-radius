@@ -1,0 +1,14 @@
+[
+  {
+    "name": "payments",
+    "listen": "0.0.0.0:18080",
+    "upstream": "payments:8080",
+    "enabled": true
+  },
+  {
+    "name": "postgres",
+    "listen": "0.0.0.0:15432",
+    "upstream": "postgres:5432",
+    "enabled": true
+  }
+]
