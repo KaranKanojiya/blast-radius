@@ -1,6 +1,6 @@
 # Console walkthrough
 
-[Project README](../README.md)
+[Project README](../README.md) · [Glossary](GLOSSARY.md)
 
 The GameDay console is where you run and supervise a GameDay: start it, approve the experiment, watch customers in real time, approve the fix and read the report. This page walks through one complete GameDay with screenshots from a real run.
 

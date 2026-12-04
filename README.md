@@ -199,6 +199,14 @@ docs/          CONSOLE.md walkthrough and screenshots
 Makefile       build, start, stop, status, reset, rag-eval
 ```
 
+## Documentation
+
+| I want to… | Read |
+|---|---|
+| run a GameDay in the console, step by step with screenshots | [docs/CONSOLE.md](docs/CONSOLE.md) |
+| look up a term or technology (GameDay, Toxiproxy, circuit breaker, RAG, pgvector, RRF, MCP…) | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
+| see the runbooks and past incidents the agent retrieves | [knowledge/](knowledge) |
+
 ## Roadmap
 
 - [x] Target shop behind Toxiproxy, Prometheus metrics, runtime config and logs on `/ops`
