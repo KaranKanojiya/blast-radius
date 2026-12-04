@@ -179,6 +179,28 @@ public class KnowledgeBase {
         }).toList();
     }
 
+    /**
+     * Adds the "Fix" section of the top {@code maxRunbooks} runbooks among the hits, when it was not
+     * retrieved itself. Symptom sections match incident evidence best, but the remedy lives in its
+     * own section; without it the model fills the gap with a generic fix.
+     */
+    public List<Hit> withFixSections(List<Hit> hits, int maxRunbooks) {
+        List<Hit> out = new ArrayList<>(hits);
+        Set<String> present = new java.util.HashSet<>(hits.stream().map(Hit::id).toList());
+        List<String> runbooks = hits.stream().map(Hit::source).filter(s -> s.startsWith("runbooks/")).distinct().limit(maxRunbooks).toList();
+        for (String source : runbooks) {
+            String id = source + "#fix";
+            if (present.contains(id)) {
+                continue;
+            }
+            jdbc.query("SELECT content FROM " + TABLE + " WHERE metadata->>'chunk_id' = ?",
+                    rs -> {
+                        out.add(new Hit(id, source, "Fix", rs.getString("content"), 0, null, null));
+                    }, id);
+        }
+        return out;
+    }
+
     /** OR of the query's meaningful words, restricted to [a-z0-9] so user text can never form tsquery syntax. */
     static String tsquery(String query) {
         Set<String> words = new java.util.LinkedHashSet<>();

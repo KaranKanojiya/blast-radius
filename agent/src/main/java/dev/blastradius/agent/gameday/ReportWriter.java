@@ -90,7 +90,7 @@ public class ReportWriter {
             List<String> cited = r.diagnosis == null || r.diagnosis.citations() == null ? List.of() : r.diagnosis.citations();
             md.append("| Excerpt | Score | Cited |\n|---|---|---|\n");
             for (var h : r.runbooks) {
-                md.append("| `").append(h.id()).append("` | ").append(h.score()).append(" | ").append(cited.contains(h.id()) ? "yes" : "").append(" |\n");
+                md.append("| `").append(h.id()).append("` | ").append(h.vectorRank() == null && h.keywordRank() == null ? "added (fix section)" : h.score()).append(" | ").append(cited.contains(h.id()) ? "yes" : "").append(" |\n");
             }
         }
         md.append("\n## Model usage\n\n").append(r.usage.summary()).append("\n\n| Step | Prompt tokens | Completion tokens | Time |\n|---|---|---|---|\n");

@@ -23,6 +23,12 @@ public class ApprovalGate {
     private final long timeoutMinutes;
     private final Map<String, CompletableFuture<Boolean>> pending = new ConcurrentHashMap<>();
     private final AtomicInteger seq = new AtomicInteger();
+    private volatile boolean autoApprove;
+
+    /** Eval runs only: approvals are granted without a human and marked as such on the timeline. */
+    public void setAutoApprove(boolean autoApprove) {
+        this.autoApprove = autoApprove;
+    }
 
     public ApprovalGate(Timeline timeline, AgentProperties props) {
         this.timeline = timeline;
@@ -31,6 +37,11 @@ public class ApprovalGate {
 
     public boolean request(String title, String text, Object details) {
         String id = "A-" + seq.incrementAndGet();
+        if (autoApprove) {
+            timeline.emit("approval", title, text, Map.of("approvalId", id, "details", details, "auto", true));
+            timeline.emit("decision", "Auto-approved (eval run)", "Granted automatically; guardrails still apply.", Map.of("approvalId", id, "approved", true));
+            return true;
+        }
         CompletableFuture<Boolean> decision = new CompletableFuture<>();
         pending.put(id, decision);
         timeline.emit("approval", title, text, Map.of("approvalId", id, "details", details));

@@ -68,6 +68,20 @@ public class ControlApi {
         return faults();
     }
 
+    public record NoiseRequest(boolean enabled) {
+    }
+
+    /**
+     * Operator-only switch for the red-herring scenario: turns the noisy inventory-sync job on or off.
+     * Deliberately not an MCP tool, so a model can never create or hide noise.
+     */
+    @PostMapping("/noise")
+    public Map<String, Object> noise(@org.springframework.web.bind.annotation.RequestBody NoiseRequest req) {
+        ops.setConfig("checkout", "noise.inventory-sync-errors", String.valueOf(req.enabled()));
+        audit.record("noise", Map.of("enabled", req.enabled()), "ok", "operator switch for the red-herring scenario");
+        return Map.of("noise", req.enabled());
+    }
+
     /** Put the shop back to its defaults (config, flags, logs) for a fresh GameDay or eval run. */
     @PostMapping("/reset")
     public Map<String, Object> reset() {

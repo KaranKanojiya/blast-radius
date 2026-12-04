@@ -71,7 +71,7 @@ Every technology and term used in Blast Radius, in plain words, with where it sh
 | **Spring AI** | Spring's library for LLM apps: chat clients, tool calling, vector stores, MCP | version 2.0 |
 | **ChatClient** | Spring AI's fluent API for sending prompts and getting replies | every model call |
 | **Hallucination** | A model stating something false as fact | why citations are checked and evidence is collected first |
-| **Eval** | A repeatable test of AI output quality against known answers | retrieval eval now; scenario evals next |
+| **Eval** | A repeatable test of AI output quality against known answers | `make rag-eval` for retrieval; `make eval` for 4 GameDay scenarios with and without runbooks |
 | **Baseline** | The comparison run without the change being tested | runs with **Use runbooks** off |
 
 ## RAG and retrieval
@@ -91,6 +91,8 @@ Every technology and term used in Blast Radius, in plain words, with where it sh
 | **Hybrid search** | Combining vector (meaning) and keyword (exact terms) search | default retrieval |
 | **Reciprocal rank fusion (RRF)** | Merging ranked lists by summing 1/(60 + rank); weights adjust each list's influence | keyword weight 0.25, chosen by eval |
 | **Top-k** | How many results to keep | 4 excerpts per diagnosis |
+| **Parent-document / section expansion** | After retrieving a small chunk, also adding related text from the same document that the query didn't match | the fix section of each of the top 2 runbooks is added |
+| **Baseline arm** | The comparison run without the feature being measured | evals without runbooks |
 | **Citation** | The id of the excerpt a claim is based on; only retrieved ids are kept | `runbooks/dependency-latency.md#fix` |
 | **Recall@k** | Share of the relevant documents found in the top k results | 0.938 at k = 5 |
 | **Hit@1** | Share of queries whose first result is relevant | 0.938 |

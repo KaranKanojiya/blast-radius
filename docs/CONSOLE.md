@@ -4,7 +4,7 @@
 
 The GameDay console is where you run and supervise a GameDay: start it, approve the experiment, watch customers in real time, approve the fix and read the report. This page walks through one complete GameDay with screenshots from a real run.
 
-**On this page:** [Start it](#start-it) · [The layout](#the-layout) · [A GameDay, step by step](#a-gameday-step-by-step) · [Investigate mode](#investigate-mode) · [Stopping and resetting](#stopping-and-resetting) · [Reports](#reports) · [Troubleshooting](#troubleshooting)
+**On this page:** [Start it](#start-it) · [The layout](#the-layout) · [A GameDay, step by step](#a-gameday-step-by-step) · [Investigate mode](#investigate-mode) · [Stopping and resetting](#stopping-and-resetting) · [Reports](#reports) · [Watching an eval](#watching-an-eval) · [Troubleshooting](#troubleshooting)
 
 ## Start it
 
@@ -95,6 +95,10 @@ Switch to **Investigate** to diagnose whatever is happening right now, with no f
 ## Reports
 
 Each run writes a Markdown report to `reports/` and lists it under **Reports**. A report contains the experiment, customer impact before / during / after the fix / after clean-up, the diagnosis with evidence, the changes applied in order, the verification verdict, model usage per step, and the full timeline.
+
+## Watching an eval
+
+`make eval` runs 8 GameDays back to back (4 scenarios, with and without runbooks). Keep the console open to watch them: each run appears on the timeline like a normal GameDay, with two differences. The experiment step is titled **Experiment plan (fixed by the eval scenario)**, and each approval card is immediately followed by **Auto-approved (eval run)**. Every guardrail still applies, and **Stop GameDay** stops the whole eval (partial results are not written). Starting a GameDay by hand is refused while an eval runs. Each run also writes its own report. Results are in `evals/RESULTS.md` when the eval finishes.
 
 ## Troubleshooting
 

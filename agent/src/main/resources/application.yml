@@ -55,6 +55,7 @@ blast-radius:
     approval-timeout-minutes: 10
     reports-dir: ${BR_REPORTS_DIR:reports}
     knowledge-dir: ${BR_KNOWLEDGE_DIR:knowledge}
+    evals-dir: ${BR_EVALS_DIR:evals}
     rag-top-k: 4
     # Chosen from the retrieval eval (GET /api/kb/eval): best recall@5 with MRR 0.97.
     rag-keyword-weight: 0.25

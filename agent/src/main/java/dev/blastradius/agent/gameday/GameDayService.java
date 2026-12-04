@@ -86,43 +86,70 @@ public class GameDayService {
         if (!running.compareAndSet(false, true)) {
             return false;
         }
-        cancelled = false;
-        timeline.clear();
+        RunSpec spec = new RunSpec(mode, goal, cleanStart, useRunbooks, null);
         runner.submit(() -> {
-            GameDayRecord record = new GameDayRecord(mode, goal);
-            record.useRunbooks = useRunbooks;
             try {
-                if (cleanStart && !"investigate".equals(mode)) {
-                    control.reset();
-                    timeline.emit("step", "Clean start", "Faults removed and shop settings restored to defaults.", null);
-                    observe(20, "Waiting for metrics to reflect the clean state");
-                }
-                if ("investigate".equals(mode)) {
-                    investigateRun(record);
-                } else {
-                    gameDayRun(record);
-                }
-            } catch (CancellationException e) {
-                record.outcome = "stopped";
-                timeline.emit("warning", "Stopped", "The GameDay was stopped by the operator.", null);
-            } catch (RuntimeException e) {
-                log.error("GameDay failed", e);
-                record.outcome = "failed: " + e.getMessage();
-                timeline.emit("warning", "GameDay failed", e.getMessage(), null);
+                execute(spec);
             } finally {
-                try {
-                    String summary = summary(record);
-                    timeline.emit("step", "Model usage", record.usage.summary(), record.usage.toMap());
-                    String name = reports.write(record, summary);
-                    timeline.emit("done", "Report written", name, Map.of("report", name, "outcome", String.valueOf(record.outcome),
-                            "usage", record.usage.toMap()));
-                } catch (RuntimeException e) {
-                    log.error("report failed", e);
-                }
                 running.set(false);
             }
         });
         return true;
+    }
+
+    /** One run as the eval sees it: fixed plan optional, returns the record when finished. */
+    record RunSpec(String mode, String goal, boolean cleanStart, boolean useRunbooks, ExperimentPlan fixedPlan) {
+    }
+
+    /** Runs synchronously on the caller's thread (used by the evals). Fails if another run is in progress. */
+    GameDayRecord runBlocking(RunSpec spec) {
+        if (!running.compareAndSet(false, true)) {
+            throw new IllegalStateException("a run is already in progress");
+        }
+        try {
+            return execute(spec);
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private GameDayRecord execute(RunSpec spec) {
+        cancelled = false;
+        timeline.clear();
+        GameDayRecord record = new GameDayRecord(spec.mode(), spec.goal());
+        record.useRunbooks = spec.useRunbooks();
+        long started = System.currentTimeMillis();
+        try {
+            if (spec.cleanStart() && !"investigate".equals(spec.mode())) {
+                control.reset();
+                timeline.emit("step", "Clean start", "Faults removed and shop settings restored to defaults.", null);
+                observe(20, "Waiting for metrics to reflect the clean state");
+            }
+            if ("investigate".equals(spec.mode())) {
+                investigateRun(record);
+            } else {
+                gameDayRun(record, spec.fixedPlan());
+            }
+        } catch (CancellationException e) {
+            record.outcome = "stopped";
+            timeline.emit("warning", "Stopped", "The GameDay was stopped by the operator.", null);
+        } catch (RuntimeException e) {
+            log.error("GameDay failed", e);
+            record.outcome = "failed: " + e.getMessage();
+            timeline.emit("warning", "GameDay failed", e.getMessage(), null);
+        } finally {
+            try {
+                String summary = summary(record);
+                timeline.emit("step", "Model usage", record.usage.summary(), record.usage.toMap());
+                record.report = reports.write(record, summary);
+                timeline.emit("done", "Report written", record.report, Map.of("report", record.report, "outcome", String.valueOf(record.outcome),
+                        "usage", record.usage.toMap()));
+            } catch (RuntimeException e) {
+                log.error("report failed", e);
+            }
+            record.wallMillis = System.currentTimeMillis() - started;
+        }
+        return record;
     }
 
     public void stop() {
@@ -133,15 +160,15 @@ public class GameDayService {
 
     // ── the two runs ───────────────────────────────────────────────────────
 
-    private void gameDayRun(GameDayRecord r) {
+    private void gameDayRun(GameDayRecord r, ExperimentPlan fixedPlan) {
         timeline.emit("step", "GameDay started", r.goal, Map.of("mode", "gameday"));
         r.baseline = measure("Steady state before the experiment");
         warnIfSettingsChanged();
 
-        ExperimentPlan plan = validate(structured(r, "plan", Prompts.PLAN,
-                "User question: " + r.goal + "\nCurrent steady state: " + r.baseline, ExperimentPlan.class));
+        ExperimentPlan plan = fixedPlan != null ? validate(fixedPlan)
+                : validate(structured(r, "plan", Prompts.PLAN, "User question: " + r.goal + "\nCurrent steady state: " + r.baseline, ExperimentPlan.class));
         r.plan = plan;
-        timeline.emit("step", "Experiment plan", describe(plan), plan);
+        timeline.emit("step", fixedPlan != null ? "Experiment plan (fixed by the eval scenario)" : "Experiment plan", describe(plan), plan);
         if (!approvals.request("Approve this experiment?", describe(plan), plan)) {
             r.outcome = "experiment declined";
             return;
@@ -190,6 +217,8 @@ public class GameDayService {
         Diagnosis d = sanitize(structured(r, "diagnose", Prompts.DIAGNOSE, "Investigation findings:\n" + findings + guidance, Diagnosis.class),
                 citable);
         r.diagnosis = d;
+        r.proposals.add(d.fix());
+        r.configAtDiagnosis = settings();
         timeline.emit("step", "Diagnosis: " + d.category(), d.rootCause(), d);
 
         // Apply, verify, and if the impact is not contained, let the model refine the fix once.
@@ -208,6 +237,7 @@ public class GameDayService {
                     + "\nCustomer health under the same fault after that fix: " + r.verified
                     + "\nCurrent checkout config: " + tools.call("get_config", Map.of()) + guidance, Diagnosis.class), citable);
             timeline.emit("step", "Refined fix", refined.rootCause(), refined);
+            r.proposals.add(refined.fix());
             if (sameChanges(refined.fix(), fix)) {
                 timeline.emit("warning", "No better fix proposed", "The refined fix repeats the first one, so it is not applied again. "
                         + "A human should take it from here.", null);
@@ -373,6 +403,13 @@ public class GameDayService {
     private static final Map<String, String> DEFAULTS = Map.of("payments.timeout-ms", "10000", "payments.circuit-breaker.enabled", "false",
             "payments.retries", "0", "flags.pricing-v2", "false");
 
+    private Map<String, String> settings() {
+        JsonNode config = tools.callJson("get_config", Map.of());
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        FIX_KEYS.forEach(k -> out.put(k, config.path(k).asString()));
+        return out;
+    }
+
     /** Settings left over from an earlier run change how the system responds; say so before experimenting. */
     private void warnIfSettingsChanged() {
         JsonNode config = tools.callJson("get_config", Map.of());
@@ -453,9 +490,10 @@ public class GameDayService {
         }
         int logs = pack.indexOf("checkout log lines");
         String query = findings + "\n" + (logs >= 0 ? pack.substring(logs) : "");
-        List<KnowledgeBase.Hit> hits = knowledge.search(query, props.ragTopK());
+        List<KnowledgeBase.Hit> hits = knowledge.withFixSections(knowledge.search(query, props.ragTopK()), 2);
         r.runbooks = hits;
-        timeline.emit("step", "Runbooks retrieved", hits.stream().map(h -> h.id() + "  (score " + h.score() + ")").collect(Collectors.joining("\n")),
+        timeline.emit("step", "Runbooks retrieved", hits.stream().map(h -> h.id() + (h.vectorRank() == null && h.keywordRank() == null
+                ? "  (added: the runbook's fix section)" : "  (score " + h.score() + ")")).collect(Collectors.joining("\n")),
                 Map.of("hits", hits.stream().map(h -> Map.of("id", h.id(), "score", h.score())).toList()));
         StringBuilder block = new StringBuilder("\n\nRunbook excerpts (the team's approved guidance):\n");
         for (KnowledgeBase.Hit h : hits) {

@@ -27,6 +27,12 @@ public class ControlClient {
         return http.post().uri("/api/stop").retrieve().body(Map.class);
     }
 
+    /** Red-herring setup: turn the noisy background job on or off (operator API, never a model tool). */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> noise(boolean enabled) {
+        return http.post().uri("/api/noise").body(Map.of("enabled", enabled)).retrieve().body(Map.class);
+    }
+
     @SuppressWarnings("unchecked")
     public Map<String, Object> reset() {
         return http.post().uri("/api/reset").retrieve().body(Map.class);

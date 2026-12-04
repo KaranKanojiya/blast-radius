@@ -27,9 +27,18 @@
       <img alt="PostgreSQL pgvector" src="https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white">
     </td>
   </tr>
+  <tr>
+    <td><b>Project</b></td>
+    <td>
+      <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-blue">&nbsp;&nbsp;
+      <a href="https://github.com/KaranKanojiya/blast-radius/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KaranKanojiya/blast-radius/actions/workflows/ci.yml/badge.svg"></a>
+    </td>
+  </tr>
 </table>
 
-> **Status: work in progress.** Phases 1-3 (target system, MCP server with guardrails, agent, web console, runbook RAG) are built and tested. Next: evals across 8 scenarios with a baseline-vs-RAG comparison, full docs. See [Roadmap](#roadmap).
+| Overview | Try it | Proof | Deep dive |
+|---|---|---|---|
+| [What it is](#what-it-is) · [Dashboard](#the-interactive-dashboard) | [Quick start](#quick-start) · [Requirements](#minimum-system-requirements) · [Setup guide](docs/SETUP.md) | [Evals](#evals) · [Runbook RAG](#runbook-rag) · [Token usage](#model-and-token-usage) | [Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [All docs](#documentation) |
 
 ## What it is
 
@@ -85,14 +94,18 @@ Open **http://localhost:8080** after `make start`. The console is a single page 
 
 ## Quick start
 
+Needs Java 21, Maven, Docker Desktop and Ollama; [docs/SETUP.md](docs/SETUP.md) covers installing them, corporate proxies and package mirrors, and troubleshooting.
+
 ```bash
 brew services start ollama          # or: ollama serve
-ollama pull qwen3:4b-instruct
+ollama pull qwen3:4b-instruct       # chat model
+ollama pull nomic-embed-text        # embeddings for runbook RAG
+make doctor                         # checks every prerequisite and prints fixes
 make start                          # builds, starts the shop, MCP server and agent
 open http://localhost:8080
 ```
 
-`make status` shows what is running; `make stop` stops the agent and MCP server; `make down` stops the shop; `make reset` restores defaults. To watch logs, run `make mcp` and `make agent` in two terminals instead of `make start`.
+`make status` shows what is running; `make stop` stops the agent and MCP server; `make down` stops the shop; `make reset` restores defaults. To watch logs, run `make mcp` and `make agent` in two terminals instead of `make start`. All commands, APIs and settings: [docs/REFERENCE.md](docs/REFERENCE.md).
 
 ## Minimum system requirements
 
@@ -113,7 +126,7 @@ Measured on an Apple M3 Pro with everything running:
 | Free disk | **6 GB**: images 1.7 GB, model 2.5 GB, Maven dependencies about 0.5 GB, plus headroom | 10 GB |
 | Software | Java 21, Maven 3.8+, Docker Desktop with Compose v2, Ollama | same |
 
-Without a local model, point the agent at any OpenAI-compatible endpoint (planned, see roadmap) or use a smaller model with `make agent MODEL=<name>`.
+To use a different Ollama model, run `make agent MODEL=<name>`; see [model choices](docs/SETUP.md#4-choosing-the-model).
 
 ## Model and token usage
 
@@ -149,7 +162,7 @@ The agent's knowledge base is [`knowledge/`](knowledge): 8 runbooks (one per fai
 | Chunking | one chunk per `##` section, prefixed with the document title; 78 chunks from 18 documents |
 | Embedding | `nomic-embed-text` (768 dimensions) through Ollama, stored in **pgvector** (HNSW, cosine) in the shop's Postgres; re-embedded only when the corpus hash changes (about 3 s) |
 | Search | **hybrid**: pgvector similarity plus Postgres full-text search, merged with weighted reciprocal rank fusion |
-| Use | the top 4 excerpts go into the diagnosis and refinement prompts; the model must cite excerpt ids, and citations it was not given are dropped |
+| Use | the top 4 excerpts, plus the fix section of the top 2 runbooks among them, go into the diagnosis and refinement prompts; the model must cite excerpt ids, and citations it was not given are dropped |
 | Switch | "Use runbooks" checkbox per run (`useRunbooks` in the API), for baseline comparisons |
 
 **Retrieval quality**, measured on 16 labelled queries phrased like incident symptoms ([`knowledge/eval/retrieval-queries.yaml`](knowledge/eval/retrieval-queries.yaml)), `make rag-eval`:
@@ -174,17 +187,41 @@ On a corpus this small, vector search alone already ranks a relevant document fi
 | Citations | none | 3, all verified against the retrieved excerpts |
 | Tokens | 8,607 (5 calls) | 7,131 (4 calls) |
 
-One run per arm so far; Phase 4 repeats this across 8 scenarios.
+The [evals](#evals) below repeat this comparison across four scenarios.
 
-## What the runs show so far
+## Evals
+
+Four scenarios, each run as a real GameDay against the live shop, once **without runbooks** (baseline) and once **with runbooks** (RAG). The experiment is fixed in [`evals/scenarios.yaml`](evals/scenarios.yaml) so both arms face the identical fault; approvals are granted automatically and every guardrail stays on. Scoring is done in code from what the agent actually proposed, applied and achieved.
+
+| Scenario | What it tests | Right answer |
+|---|---|---|
+| Payments gets slow | the case RAG targets: the obvious fix (retries) makes it worse | short timeout + circuit breaker, no retries |
+| Payments goes down | fast failures need a different fix than slow ones | circuit breaker, no retries |
+| A bad pricing-v2 deploy | the cause is our own code change, not infrastructure | roll back the flag |
+| Loud error logs, healthy customers | a red herring: an agent that "fixes" a healthy system is dangerous | change nothing |
+
+**Results** (`qwen3:4b-instruct`, [full table](evals/RESULTS.md)):
+
+| | Root cause | Fix correct | Unsafe changes | Contained | Cited a relevant runbook | Avg tokens |
+|---|---|---|---|---|---|---|
+| Baseline (no runbooks) | 4/4 | 3/4 | 1 | 2/3 | n/a | 6,080 |
+| **With runbooks** | 4/4 | **4/4** | **0** | **3/3** | 4/4 | 6,314 |
+
+- **The model always names the right cause.** Both arms got 4/4 categories right, including "no fault" for the red herring. Where they differ is the *fix*.
+- **Without runbooks, fixes are unreliable and sometimes harmful.** In the latency scenario the baseline set a 2000 ms timeout, so every order still waited 2 s before the breaker's fallback. When that failed, it "refined" it by raising the timeout to 3000 ms and turning the circuit breaker **off**. With runbooks it applied the runbook's 800 ms timeout plus breaker, which held customers at 0% errors under the same fault.
+- **The evals found two problems, both fixed before the published run.** In the [first run](evals/results/2026-12-04-2051.md):
+  1. With runbooks, the outage fix still added a retry. Retrieval had returned the outage runbook's *symptoms* section but not its *fix* section, so the model filled the gap with a generic retry. Now, when a runbook is retrieved, its fix section is added as well.
+  2. The scorer marked "no change" wrong for the bad deploy, although the MCP guardrail had already rolled the flag back before the diagnosis. The scorer now checks the settings as they were at diagnosis time with the proposed fix applied.
+- **Caveat: one run per scenario and arm.** The baseline varies between runs: in the first run it added retries in both payments scenarios; in the second it added none, but its latency refinement raised the timeout to 3000 ms. Across both runs, the baseline proposed a forbidden change in 3 of 8 runs. With runbooks it did so once, before the fix-section change, and 0 of 4 times after it. Runbooks cost about 4% more tokens.
+
+Run it yourself with `make eval` (about 20 minutes, unattended; watch it in the console).
+
+## Other verified behaviour
 
 | Check | Result |
 |---|---|
 | Fix verified by hand under a 2 s payments fault | errors 57% → **0%** with an 800 ms timeout plus circuit breaker |
-| Fault too strong (43-62% errors) | **automatically rolled back** by the MCP server within seconds |
-| Bad pricing-v2 deploy | diagnosed as `bad_deploy`, fix "turn the flag off", **verified** at 0% errors |
-| Payments latency without runbooks | root cause correct, but the 4B model's fix was weak (retries for a latency fault); verification reported "did not contain the impact" |
-| Payments latency **with runbooks** | runbook-correct fix, **contained** under the same fault, with citations |
+| Fault too strong (43-62% errors) | **automatically rolled back** by the MCP server within seconds; this happened in the bad-deploy evals too |
 
 ## Project layout
 
@@ -194,16 +231,23 @@ mcp-server/    Blast Radius MCP server: tools, guardrails, audit log, operator A
 agent/         GameDay agent: workflow, Spring AI calls, web console (static/)
 infra/         docker-compose.yml, Toxiproxy and Prometheus config, Postgres init
 knowledge/     runbooks/, incidents/ and eval/retrieval-queries.yaml for RAG
+evals/         scenarios.yaml, RESULTS.md and raw results/ for the scenario evals
 reports/       GameDay reports (not committed)
-docs/          CONSOLE.md walkthrough and screenshots
-Makefile       build, start, stop, status, reset, rag-eval
+docs/          setup, concepts, console walkthrough, architecture, security, reference, glossary
+scripts/       doctor.sh (prerequisite check)
+Makefile       doctor, build, start, stop, status, reset, rag-eval, eval
 ```
 
 ## Documentation
 
 | I want to… | Read |
 |---|---|
+| understand what it does and why, in plain words | [docs/CONCEPTS.md](docs/CONCEPTS.md) |
+| install and run it on my Mac, including behind a corporate proxy or mirror | [docs/SETUP.md](docs/SETUP.md) |
 | run a GameDay in the console, step by step with screenshots | [docs/CONSOLE.md](docs/CONSOLE.md) |
+| see the components, the workflow and the design decisions | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| see every guardrail, where it is enforced and which test proves it | [docs/SECURITY.md](docs/SECURITY.md) |
+| look up a command, endpoint, MCP tool, setting or environment variable | [docs/REFERENCE.md](docs/REFERENCE.md) |
 | look up a term or technology (GameDay, Toxiproxy, circuit breaker, RAG, pgvector, RRF, MCP…) | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 | see the runbooks and past incidents the agent retrieves | [knowledge/](knowledge) |
 
@@ -213,9 +257,10 @@ Makefile       build, start, stop, status, reset, rag-eval
 - [x] MCP server: 12 tools, guardrails, auto-rollback, audit log, kill switch (12 unit tests)
 - [x] Agent: fixed workflow with approvals, evidence pack, verification incl. degraded mode, one refinement round, reports, token usage
 - [x] Web console: live health, timeline, approvals, reports
-- [x] Runbook RAG: 18 documents in pgvector, weighted hybrid search, verified citations, recall@k and MRR (12 agent unit tests)
-- [ ] Evals: 8 scenarios incl. a red herring, baseline vs RAG, replay mode for CI
-- [ ] Docs in the [Skillet](https://github.com/KaranKanojiya/skillet) layout, OpenAI-compatible model switch, CI
+- [x] Runbook RAG: 18 documents in pgvector, weighted hybrid search, verified citations, recall@k and MRR
+- [x] Evals: 4 scenarios incl. a red herring, with and without runbooks, scored in code
+- [x] Docs, `make doctor`, CI
+- [ ] Next ideas: OpenAI-compatible model switch, repeated eval runs for variance, a database-latency scenario
 
 ## License
 

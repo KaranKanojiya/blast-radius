@@ -5,10 +5,13 @@ MVN_FLAGS ?= -B -q
 COMPOSE   := docker compose -f infra/docker-compose.yml
 MODEL     ?= qwen3:4b-instruct
 
-.PHONY: help build test up down mcp agent start stop status reset logs rag-eval
+.PHONY: help doctor build test up down mcp agent start stop status reset logs rag-eval eval
 
 help:  ## show this help
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
+
+doctor:  ## check prerequisites (Java, Maven, Docker, Ollama, models, ports) and print fixes
+	@scripts/doctor.sh
 
 build:  ## build all modules (runs unit tests)
 	$(MVN) $(MVN_FLAGS) package
@@ -54,6 +57,14 @@ rag-eval:  ## retrieval quality (hit@1, recall@3/5, MRR) for vector, keyword and
 	@curl -sf localhost:8080/api/kb/eval | python3 -c "import sys,json; r=json.load(sys.stdin); \
 	print(f\"{r['queries']} labelled queries\"); print(f\"{'method':<15} {'hit@1':<7}{'R@3':<7}{'R@5':<7}MRR\"); \
 	[print(f\"{x['method']:<15} {x['hitAt1']:<7}{x['recallAt3']:<7}{x['recallAt5']:<7}{x['mrr']}\") for x in r['rows']]"
+
+eval:  ## run the scenario evals live (4 scenarios x baseline/RAG, ~20 min); writes evals/RESULTS.md
+	@curl -sf -X POST localhost:8080/api/evals/run -H 'Content-Type: application/json' -d '{}' >/dev/null \
+	  || { echo "could not start: is the agent running and idle?"; exit 1; }
+	@echo "eval started; watch it live at http://localhost:8080"
+	@while curl -sf localhost:8080/api/evals | python3 -c "import sys,json; s=json.load(sys.stdin); \
+	  print(f\"  {len(s['results'])} runs done, now: {s['current'] or '-'}\", flush=True); sys.exit(0 if s['running'] else 1)"; do sleep 30; done
+	@cat evals/RESULTS.md
 
 logs:  ## follow the agent and MCP server logs
 	tail -f .run/*.log

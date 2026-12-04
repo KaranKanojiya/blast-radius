@@ -3,6 +3,7 @@ package dev.blastradius.agent.gameday;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import dev.blastradius.agent.gameday.Models.Diagnosis;
 import dev.blastradius.agent.gameday.Models.ExperimentPlan;
@@ -19,6 +20,12 @@ final class GameDayRecord {
     final ModelUsage usage = new ModelUsage();
     boolean useRunbooks = true;
     List<KnowledgeBase.Hit> runbooks = List.of();
+    /** Every fix the model proposed, in order: the first diagnosis, then any refinement. */
+    final List<List<FixStep>> proposals = new ArrayList<>();
+    /** Checkout settings when the diagnosis was made: a guardrail may already have rolled the fault back. */
+    Map<String, String> configAtDiagnosis = Map.of();
+    String report;
+    long wallMillis;
     JsonNode baseline;
     ExperimentPlan plan;
     String faultId;

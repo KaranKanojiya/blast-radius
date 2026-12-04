@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import dev.blastradius.agent.gameday.EvalService;
 import dev.blastradius.agent.gameday.GameDayService;
 import dev.blastradius.agent.gameday.ReportWriter;
 import dev.blastradius.agent.timeline.ApprovalGate;
@@ -37,13 +38,16 @@ public class GameDayController {
     private final ApprovalGate approvals;
     private final ControlClient control;
     private final ReportWriter reports;
+    private final EvalService evals;
 
-    public GameDayController(GameDayService gameDays, Timeline timeline, ApprovalGate approvals, ControlClient control, ReportWriter reports) {
+    public GameDayController(GameDayService gameDays, Timeline timeline, ApprovalGate approvals, ControlClient control, ReportWriter reports,
+            EvalService evals) {
         this.gameDays = gameDays;
         this.timeline = timeline;
         this.approvals = approvals;
         this.control = control;
         this.reports = reports;
+        this.evals = evals;
     }
 
     @PostMapping("/gameday")
@@ -52,6 +56,9 @@ public class GameDayController {
         String goal = req.goal() == null ? "" : req.goal().strip();
         if (goal.isEmpty() || goal.length() > 500) {
             return ResponseEntity.badRequest().body(Map.of("error", "goal must be 1-500 characters"));
+        }
+        if (evals.isRunning()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "an eval is running; stop it first"));
         }
         if (!gameDays.start(mode, goal, req.cleanStart() == null || req.cleanStart(), req.useRunbooks() == null || req.useRunbooks())) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "a run is already in progress"));
@@ -79,19 +86,20 @@ public class GameDayController {
     @GetMapping("/live")
     public Map<String, Object> live() {
         Map<String, Object> live = new java.util.LinkedHashMap<>(control.live());
-        live.put("running", gameDays.isRunning());
+        live.put("running", gameDays.isRunning() || evals.isRunning());
         return live;
     }
 
     @PostMapping("/stop")
     public Map<String, Object> stop() {
+        evals.cancel();
         gameDays.stop();
         return Map.of("stopped", true);
     }
 
     @PostMapping("/reset")
     public ResponseEntity<Map<String, Object>> reset() {
-        if (gameDays.isRunning()) {
+        if (gameDays.isRunning() || evals.isRunning()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "stop the running GameDay first"));
         }
         control.reset();
