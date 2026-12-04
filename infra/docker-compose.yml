@@ -32,6 +32,7 @@ services:
     image: blast-radius/shop:dev
     environment:
       SPRING_PROFILES_ACTIVE: payments
+    mem_limit: 384m
     ports:
       - "8083:8080"
 
@@ -41,6 +42,7 @@ services:
       SPRING_PROFILES_ACTIVE: checkout
       SHOP_PAYMENTS_URL: http://toxiproxy:18080
       SHOP_DB_URL: jdbc:postgresql://toxiproxy:15432/shop
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,6 +59,7 @@ services:
       SPRING_PROFILES_ACTIVE: loadgen
       SHOP_LOADGEN_TARGET: http://checkout:8080
       SHOP_LOADGEN_RPS: "25"
+    mem_limit: 384m
     depends_on:
       - checkout
     ports:

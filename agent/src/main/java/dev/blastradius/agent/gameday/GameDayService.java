@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.stereotype.Service;
@@ -71,8 +73,11 @@ public class GameDayService {
         return running.get();
     }
 
-    /** @param mode "gameday" (inject a fault) or "investigate" (diagnose whatever is happening now) */
-    public boolean start(String mode, String goal) {
+    /**
+     * @param mode       "gameday" (inject a fault) or "investigate" (diagnose whatever is happening now)
+     * @param cleanStart GameDay only: remove faults and restore default settings first, so earlier runs can't skew this one
+     */
+    public boolean start(String mode, String goal, boolean cleanStart) {
         if (!running.compareAndSet(false, true)) {
             return false;
         }
@@ -81,6 +86,11 @@ public class GameDayService {
         runner.submit(() -> {
             GameDayRecord record = new GameDayRecord(mode, goal);
             try {
+                if (cleanStart && !"investigate".equals(mode)) {
+                    control.reset();
+                    timeline.emit("step", "Clean start", "Faults removed and shop settings restored to defaults.", null);
+                    observe(20, "Waiting for metrics to reflect the clean state");
+                }
                 if ("investigate".equals(mode)) {
                     investigateRun(record);
                 } else {
@@ -95,8 +105,11 @@ public class GameDayService {
                 timeline.emit("warning", "GameDay failed", e.getMessage(), null);
             } finally {
                 try {
-                    String name = reports.write(record, summary(record));
-                    timeline.emit("done", "Report written", name, Map.of("report", name, "outcome", record.outcome));
+                    String summary = summary(record);
+                    timeline.emit("step", "Model usage", record.usage.summary(), record.usage.toMap());
+                    String name = reports.write(record, summary);
+                    timeline.emit("done", "Report written", name, Map.of("report", name, "outcome", String.valueOf(record.outcome),
+                            "usage", record.usage.toMap()));
                 } catch (RuntimeException e) {
                     log.error("report failed", e);
                 }
@@ -117,8 +130,9 @@ public class GameDayService {
     private void gameDayRun(GameDayRecord r) {
         timeline.emit("step", "GameDay started", r.goal, Map.of("mode", "gameday"));
         r.baseline = measure("Steady state before the experiment");
+        warnIfSettingsChanged();
 
-        ExperimentPlan plan = validate(structured(Prompts.PLAN,
+        ExperimentPlan plan = validate(structured(r, "plan", Prompts.PLAN,
                 "User question: " + r.goal + "\nCurrent steady state: " + r.baseline, ExperimentPlan.class));
         r.plan = plan;
         timeline.emit("step", "Experiment plan", describe(plan), plan);
@@ -157,16 +171,15 @@ public class GameDayService {
         checkCancelled();
         timeline.emit("step", "Investigating", "The model reads the evidence and may call up to " + props.maxToolCalls()
                 + " more read-only tools.", null);
-        String findings = clean(chat.prompt().system(Prompts.INVESTIGATE)
+        String findings = clean(complete(r, "investigate", chat.prompt().system(Prompts.INVESTIGATE)
                 .user(context + "\n\nEvidence collected just now:\n" + pack)
                 .toolCallbacks(tools.readOnlyForModel(props.maxToolCalls()))
-                .options(OllamaChatOptions.builder().temperature(0.0).disableThinking())
-                .call().content());
+                .options(OllamaChatOptions.builder().temperature(0.0).disableThinking())));
         r.findings = findings;
         timeline.emit("step", "Findings", findings, null);
 
         checkCancelled();
-        Diagnosis d = sanitize(structured(Prompts.DIAGNOSE, "Investigation findings:\n" + findings, Diagnosis.class));
+        Diagnosis d = sanitize(structured(r, "diagnose", Prompts.DIAGNOSE, "Investigation findings:\n" + findings, Diagnosis.class));
         r.diagnosis = d;
         timeline.emit("step", "Diagnosis: " + d.category(), d.rootCause(), d);
 
@@ -181,7 +194,7 @@ public class GameDayService {
             }
             checkCancelled();
             timeline.emit("step", "Refining the fix", "The first fix did not contain the impact; asking the model why and for a stronger one.", null);
-            Diagnosis refined = sanitize(structured(Prompts.REFINE, "Original findings:\n" + findings
+            Diagnosis refined = sanitize(structured(r, "refine", Prompts.REFINE, "Original findings:\n" + findings
                     + "\nFix applied: " + describeFix(fix)
                     + "\nCustomer health under the same fault after that fix: " + r.verified
                     + "\nCurrent checkout config: " + tools.call("get_config", Map.of()), Diagnosis.class));
@@ -204,8 +217,9 @@ public class GameDayService {
     /** One fix round: approval, config changes, fault (re)injection if needed, verification. False if declined. */
     private boolean applyAndVerify(GameDayRecord r, List<FixStep> fix, int round) {
         boolean faultStillActive = activeFaultId() != null;
-        String verifyNote = r.plan == null || faultStillActive ? ""
-                : " The fault has already ended, so the same fault will be injected again to verify the fix.";
+        // A bad deploy's fix is the rollback itself: re-injecting it would just turn the broken flag back on.
+        boolean reinject = r.plan != null && !faultStillActive && !"bad_flag".equals(r.plan.faultType());
+        String verifyNote = reinject ? " The fault has already ended, so the same fault will be injected again to verify the fix." : "";
         String title = round == 1 ? "Apply this fix?" : "Apply the refined fix?";
         if (!approvals.request(title, describeFix(fix) + verifyNote, fix)) {
             r.outcome = round == 1 ? "fix declined" : "refined fix declined";
@@ -218,7 +232,7 @@ public class GameDayService {
             r.appliedFixes.add(step);
         }
         r.fixApplied = true;
-        if (r.plan != null && !faultStillActive) {
+        if (reinject) {
             try {
                 r.faultId = inject(r.plan);
             } catch (RuntimeException e) {
@@ -333,13 +347,44 @@ public class GameDayService {
 
     // ── model calls ────────────────────────────────────────────────────────
 
-    private <T> T structured(String system, String user, Class<T> type) {
+    /** Runs one model call and records its token usage and duration under {@code step}. */
+    private String complete(GameDayRecord r, String step, ChatClient.ChatClientRequestSpec spec) {
+        long start = System.nanoTime();
+        ChatResponse response = spec.call().chatResponse();
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        if (response == null || response.getResult() == null) {
+            r.usage.add(step, 0, 0, ms);
+            return "";
+        }
+        Usage usage = response.getMetadata().getUsage();
+        r.usage.add(step, usage.getPromptTokens(), usage.getCompletionTokens(), ms);
+        return response.getResult().getOutput().getText();
+    }
+
+    private static final Map<String, String> DEFAULTS = Map.of("payments.timeout-ms", "10000", "payments.circuit-breaker.enabled", "false",
+            "payments.retries", "0", "flags.pricing-v2", "false");
+
+    /** Settings left over from an earlier run change how the system responds; say so before experimenting. */
+    private void warnIfSettingsChanged() {
+        JsonNode config = tools.callJson("get_config", Map.of());
+        List<String> changed = new ArrayList<>();
+        DEFAULTS.forEach((k, v) -> {
+            if (!v.equals(config.path(k).asString())) {
+                changed.add(k + " = " + config.path(k).asString() + " (default " + v + ")");
+            }
+        });
+        if (!changed.isEmpty()) {
+            timeline.emit("warning", "Settings differ from the defaults", String.join("; ", changed)
+                    + ". Results reflect these settings; tick \"Start from a clean shop\" for a clean run.", Map.of("changed", changed));
+        }
+    }
+
+    private <T> T structured(GameDayRecord r, String step, String system, String user, Class<T> type) {
         BeanOutputConverter<T> converter = new BeanOutputConverter<>(type);
         RuntimeException last = null;
         for (int attempt = 1; attempt <= 2; attempt++) {
-            String content = chat.prompt().system(system).user(user + "\n\n" + converter.getFormat())
-                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking().format(converter.getJsonSchemaMap()))
-                    .call().content();
+            String content = complete(r, step, chat.prompt().system(system).user(user + "\n\n" + converter.getFormat())
+                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking().format(converter.getJsonSchemaMap())));
             try {
                 return converter.convert(clean(content));
             } catch (RuntimeException e) {
@@ -361,8 +406,8 @@ public class GameDayService {
 
     private String summary(GameDayRecord r) {
         try {
-            return clean(chat.prompt().system(Prompts.SUMMARY).user(r.toFacts())
-                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking()).call().content());
+            return clean(complete(r, "summary", chat.prompt().system(Prompts.SUMMARY).user(r.toFacts())
+                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking())));
         } catch (RuntimeException e) {
             return "Summary unavailable: " + e.getMessage();
         }

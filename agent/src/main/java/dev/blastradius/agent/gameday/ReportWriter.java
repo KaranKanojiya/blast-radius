@@ -81,6 +81,11 @@ public class ReportWriter {
             }
             md.append("\n");
         }
+        md.append("\n## Model usage\n\n").append(r.usage.summary()).append("\n\n| Step | Prompt tokens | Completion tokens | Time |\n|---|---|---|---|\n");
+        for (ModelUsage.Call c : r.usage.calls()) {
+            md.append("| ").append(c.step()).append(" | ").append(c.promptTokens()).append(" | ").append(c.completionTokens())
+                    .append(" | ").append(String.format("%.1f s", c.millis() / 1000.0)).append(" |\n");
+        }
         md.append("\n## Timeline\n\n| Time | Event | Detail |\n|---|---|---|\n");
         for (Timeline.Event e : timeline.snapshot()) {
             md.append("| ").append(e.at().toString(), 11, 19).append(" | ").append(e.kind()).append(": ").append(cell(e.title()))

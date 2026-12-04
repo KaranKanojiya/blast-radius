@@ -41,6 +41,7 @@ function renderPresets() {
     box.append(b);
   }
   $("mode-help").textContent = HELP[mode];
+  $("clean-wrap").hidden = mode !== "gameday"; // investigating must not reset the system it investigates
 }
 
 document.querySelectorAll('input[name="mode"]').forEach((r) =>
@@ -55,7 +56,7 @@ async function post(url, body) {
 
 $("start").onclick = async () => {
   try {
-    await post("/api/gameday", { mode, goal: $("goal").value });
+    await post("/api/gameday", { mode, goal: $("goal").value, cleanStart: mode === "gameday" && $("clean").checked });
   } catch (e) { alert(e.message); }
 };
 $("stop").onclick = async () => { await post("/api/stop"); };
@@ -105,6 +106,11 @@ function addEvent(ev) {
   }
   if (ev.kind === "decision") {
     document.querySelectorAll("#actions-" + CSS.escape(d.approvalId) + " button").forEach((b) => { b.disabled = true; });
+  }
+  if (ev.kind === "done" && d.usage) {
+    const u = d.usage;
+    li.append(el("span", "usage", `${u.calls} model calls · ${u.totalTokens.toLocaleString()} tokens · ${u.modelSeconds} s of model time`));
+    li.append(el("br"));
   }
   if (ev.kind === "done" && d.report) {
     const a = el("a", null, "Open report: " + d.report);

@@ -12,6 +12,8 @@ spring:
           # qwen3:4b-instruct: same 4B Qwen3 family as qwen3:4b, without forced thinking (3 s vs 30-80 s per call here).
           model: ${BR_MODEL:qwen3:4b-instruct}
           temperature: 0.0
+          # Prompts stay under ~6k tokens; the 32k default context would reserve ~7.6 GB of KV cache.
+          num-ctx: 8192
     mcp:
       client:
         name: blast-radius-agent

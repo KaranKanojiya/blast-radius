@@ -15,6 +15,7 @@ final class GameDayRecord {
     final String mode;
     final String goal;
     final Instant startedAt = Instant.now();
+    final ModelUsage usage = new ModelUsage();
     JsonNode baseline;
     ExperimentPlan plan;
     String faultId;

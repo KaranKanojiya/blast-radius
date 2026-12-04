@@ -26,7 +26,7 @@ import dev.blastradius.agent.tools.ControlClient;
 @RequestMapping("/api")
 public class GameDayController {
 
-    public record StartRequest(String mode, String goal) {
+    public record StartRequest(String mode, String goal, Boolean cleanStart) {
     }
 
     public record Decision(boolean approved) {
@@ -53,7 +53,7 @@ public class GameDayController {
         if (goal.isEmpty() || goal.length() > 500) {
             return ResponseEntity.badRequest().body(Map.of("error", "goal must be 1-500 characters"));
         }
-        if (!gameDays.start(mode, goal)) {
+        if (!gameDays.start(mode, goal, req.cleanStart() == null || req.cleanStart())) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "a run is already in progress"));
         }
         return ResponseEntity.accepted().body(Map.of("mode", mode, "goal", goal));
