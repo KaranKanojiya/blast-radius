@@ -58,7 +58,7 @@ async function post(url, body) {
 
 $("start").onclick = async () => {
   try {
-    await post("/api/gameday", { mode, goal: $("goal").value, cleanStart: mode === "gameday" && $("clean").checked });
+    await post("/api/gameday", { mode, goal: $("goal").value, cleanStart: mode === "gameday" && $("clean").checked, useRunbooks: $("runbooks").checked });
   } catch (e) { alert(e.message); }
 };
 $("stop").onclick = async () => { await post("/api/stop"); };
@@ -87,6 +87,7 @@ function addEvent(ev) {
       li.append(ul);
     }
     li.append(el("span", "verdict", "confidence: " + d.confidence + " · fixes proposed: " + (d.fix?.length || 0)));
+    if (d.citations?.length) li.append(el("div", "text", "Cited: " + d.citations.join(", ")));
   } else if (ev.text) {
     li.append(el("div", "text", ev.text));
   }

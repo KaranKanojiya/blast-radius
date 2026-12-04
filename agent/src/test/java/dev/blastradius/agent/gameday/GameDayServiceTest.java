@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -43,15 +44,24 @@ class GameDayServiceTest {
         var d = GameDayService.sanitize(new Diagnosis("impact", "cause", "cosmic_rays", List.of("e"),
                 List.of(new FixStep("payments.timeout-ms", "800", "fail fast"), new FixStep("noise.inventory-sync-errors", "false", "x"),
                         new FixStep("server.threads", "400", "y")),
-                null));
+                null, null), Set.of());
         assertThat(d.category()).isEqualTo("no_fault");
         assertThat(d.fix()).isEmpty(); // unknown category degrades to no_fault, which proposes nothing
         assertThat(d.confidence()).isEqualTo("low");
+        assertThat(d.citations()).isEmpty();
 
         var ok = GameDayService.sanitize(new Diagnosis("impact", "cause", "dependency_latency", null,
-                List.of(new FixStep("payments.timeout-ms", "800", "fail fast"), new FixStep("server.threads", "400", "y")), "high"));
+                List.of(new FixStep("payments.timeout-ms", "800", "fail fast"), new FixStep("server.threads", "400", "y")), "high", null), Set.of());
         assertThat(ok.fix()).extracting(FixStep::key).containsExactly("payments.timeout-ms");
         assertThat(ok.evidence()).isEmpty();
+    }
+
+    @Test
+    void onlyCitationsThatWereActuallyRetrievedSurvive() {
+        var d = GameDayService.sanitize(new Diagnosis("i", "c", "dependency_latency", List.of(), List.of(), "high",
+                List.of("runbooks/dependency-latency.md#fix", " runbooks/dependency-latency.md#fix ", "runbooks/made-up.md#fix")),
+                Set.of("runbooks/dependency-latency.md#fix", "incidents/INC-2026-003.md#summary"));
+        assertThat(d.citations()).containsExactly("runbooks/dependency-latency.md#fix");
     }
 
     @Test

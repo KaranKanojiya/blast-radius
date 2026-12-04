@@ -1,0 +1,37 @@
+# Labelled queries for measuring retrieval quality (recall@k).
+# Each query is phrased the way symptoms look during an incident, not like a document title.
+# `relevant` lists the source files that a good retriever should return for it.
+
+queries:
+  - query: "Slow payments call warnings, p95 near 3 seconds, all 40 checkout threads busy"
+    relevant: [runbooks/dependency-latency.md, incidents/INC-2026-003-payments-slow-thread-exhaustion.md]
+  - query: "payments_client_p95_ms is 2500 and customers time out; should we lower the timeout to 3000?"
+    relevant: [incidents/INC-2026-014-timeout-above-latency.md, runbooks/dependency-latency.md]
+  - query: "Is adding payments retries a good idea when payments is slow?"
+    relevant: [incidents/INC-2026-007-retries-made-latency-worse.md, runbooks/checkout-settings-reference.md]
+  - query: "java.net.ConnectException on every payments call, errors 100% but latency low"
+    relevant: [runbooks/dependency-outage.md, incidents/INC-2026-011-payments-outage.md]
+  - query: "Connection reset errors on some payments requests, the rest succeed normally"
+    relevant: [runbooks/connection-resets.md, incidents/INC-2026-019-connection-resets-load-balancer.md]
+  - query: "HikariPool Connection is not available, request timed out after 2000ms"
+    relevant: [runbooks/database-latency.md, incidents/INC-2026-022-database-slow-pool-exhaustion.md]
+  - query: "db_pool_pending above 30 and checkout returns 503"
+    relevant: [runbooks/database-latency.md, incidents/INC-2026-022-database-slow-pool-exhaustion.md]
+  - query: "PSQLException connection refused, every order fails"
+    relevant: [runbooks/database-outage.md, incidents/INC-2026-031-database-failover.md]
+  - query: "NullPointerException in checkout right after a flag was turned on, latency flat"
+    relevant: [runbooks/bad-deploy-feature-flag.md, incidents/INC-2026-025-pricing-flag-npe.md]
+  - query: "Errors started one minute after flags.pricing-v2 changed from false to true"
+    relevant: [runbooks/bad-deploy-feature-flag.md, incidents/INC-2026-025-pricing-flag-npe.md]
+  - query: "Lots of ERROR logs about retired SKU legacy 404 but error rate is 0.1%"
+    relevant: [runbooks/noisy-logs-triage.md, incidents/INC-2026-028-inventory-sync-noise.md]
+  - query: "Customers are fine but almost all orders are pending"
+    relevant: [incidents/INC-2026-034-degraded-mode-left-on.md, runbooks/checkout-settings-reference.md]
+  - query: "Which checkout setting helps when the database is slow?"
+    relevant: [runbooks/database-latency.md, runbooks/checkout-settings-reference.md]
+  - query: "What does the circuit breaker do and when do orders become pending?"
+    relevant: [runbooks/checkout-settings-reference.md, runbooks/dependency-outage.md]
+  - query: "timeout times retries must stay under the customer timeout"
+    relevant: [runbooks/checkout-settings-reference.md, runbooks/connection-resets.md]
+  - query: "Enabled the payments circuit breaker during a database outage and nothing changed"
+    relevant: [incidents/INC-2026-031-database-failover.md, runbooks/database-outage.md]

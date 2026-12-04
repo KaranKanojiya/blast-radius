@@ -4,9 +4,24 @@ server:
 spring:
   application:
     name: blast-radius-agent
+  datasource:
+    # The runbook knowledge base lives in the shop's Postgres (pgvector), database "knowledge".
+    url: ${BR_KB_URL:jdbc:postgresql://localhost:5433/knowledge}
+    username: shop
+    password: ${BR_KB_PASSWORD:shop}
   ai:
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 768
+        distance-type: cosine-distance
+        index-type: hnsw
+        table-name: kb_chunks
     ollama:
       base-url: ${OLLAMA_HOST:http://localhost:11434}
+      embedding:
+        options:
+          model: ${BR_EMBEDDING_MODEL:nomic-embed-text}
       chat:
         options:
           # qwen3:4b-instruct: same 4B Qwen3 family as qwen3:4b, without forced thinking (3 s vs 30-80 s per call here).
@@ -39,3 +54,7 @@ blast-radius:
     max-tool-calls: 3
     approval-timeout-minutes: 10
     reports-dir: ${BR_REPORTS_DIR:reports}
+    knowledge-dir: ${BR_KNOWLEDGE_DIR:knowledge}
+    rag-top-k: 4
+    # Chosen from the retrieval eval (GET /api/kb/eval): best recall@5 with MRR 0.97.
+    rag-keyword-weight: 0.25

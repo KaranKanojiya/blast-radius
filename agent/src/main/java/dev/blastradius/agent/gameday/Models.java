@@ -20,10 +20,11 @@ public final class Models {
     }
 
     /**
-     * @param category one of {@link #CATEGORIES}
+     * @param category  one of {@link #CATEGORIES}
+     * @param citations ids of the runbook excerpts the diagnosis relied on (only ids that were actually retrieved survive validation)
      */
     public record Diagnosis(String customerImpact, String rootCause, String category, List<String> evidence,
-            List<FixStep> fix, String confidence) {
+            List<FixStep> fix, String confidence, List<String> citations) {
     }
 
     public static final List<String> CATEGORIES = List.of("dependency_latency", "dependency_outage", "database_latency",

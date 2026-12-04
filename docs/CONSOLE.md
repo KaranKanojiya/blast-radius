@@ -23,7 +23,7 @@ open http://localhost:8080
 | Area | Purpose |
 |---|---|
 | **Status pills** (top right) | `Idle` / `Running`, and the active fault (for example `F-6: bad_flag on checkout`) or "No active fault". |
-| **Start** | **GameDay** (the agent plans and injects one fault) or **Investigate** (no fault; diagnose what is happening now), the question, presets, and **Start from a clean shop**. |
+| **Start** | **GameDay** (the agent plans and injects one fault) or **Investigate** (no fault; diagnose what is happening now), the question, presets, **Start from a clean shop**, and **Use runbooks** (RAG on or off for this run). |
 | **Live customer health** | Updates every 3 s: error rate and p95 latency (with trend lines, coloured green/amber/red), throughput, busy checkout threads out of 40, and the shop's current settings. |
 | **Safety** | **Stop GameDay** (kill switch) and **Reset shop**. |
 | **Reports** | The latest GameDay reports; click one to read it. |
@@ -61,7 +61,9 @@ Note the grouped log line `30x ERROR CheckoutController: Checkout failed: unexpe
 
 ### 5. Diagnosis, and approving the fix
 
-The model writes short findings, then a structured diagnosis: category, root cause, evidence and confidence.
+The model writes short findings. With **Use runbooks** on, a **Runbooks retrieved** step follows: the top 4 excerpts from the runbooks and past incidents for these symptoms, with their fusion scores, for example `runbooks/dependency-latency.md#symptoms` and `incidents/INC-2026-003-payments-slow-thread-exhaustion.md#root-cause`. With it off, the step says "Runbooks off" and the model works from the evidence alone.
+
+Then the structured diagnosis: category, root cause, evidence, confidence and, with runbooks, the excerpts it **cited** (only ids that were actually retrieved are kept).
 
 ![Findings, diagnosis and the fix waiting for approval](images/console-diagnosis.png)
 

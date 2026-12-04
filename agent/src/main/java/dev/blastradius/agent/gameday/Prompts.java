@@ -56,6 +56,9 @@ final class Prompts {
               flags.pricing-v2                  true/false (turn a broken feature off)
             Leave fix empty when no config change would help (for example a database problem) or when there is no fault.
             confidence: high, medium or low.
+            If runbook excerpts are given, they are the team's approved guidance: follow them when choosing the
+            category and the fix, and put the ids of the excerpts you relied on (exactly as written inside the
+            square brackets) in citations. If no excerpts are given, leave citations empty.
             """;
 
     static final String REFINE = DIAGNOSE + """

@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,6 +21,7 @@ import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.stereotype.Service;
 
 import dev.blastradius.agent.AgentProperties;
+import dev.blastradius.agent.knowledge.KnowledgeBase;
 import dev.blastradius.agent.gameday.Models.Diagnosis;
 import dev.blastradius.agent.gameday.Models.ExperimentPlan;
 import dev.blastradius.agent.gameday.Models.FixStep;
@@ -52,13 +55,14 @@ public class GameDayService {
     private final ApprovalGate approvals;
     private final ReportWriter reports;
     private final EvidenceCollector evidence;
+    private final KnowledgeBase knowledge;
     private final AgentProperties props;
     private final ExecutorService runner = Executors.newSingleThreadExecutor();
     private final AtomicBoolean running = new AtomicBoolean();
     private volatile boolean cancelled;
 
     public GameDayService(ChatClient.Builder chat, McpTools tools, ControlClient control, Timeline timeline,
-            ApprovalGate approvals, ReportWriter reports, EvidenceCollector evidence, AgentProperties props) {
+            ApprovalGate approvals, ReportWriter reports, EvidenceCollector evidence, KnowledgeBase knowledge, AgentProperties props) {
         this.chat = chat.build();
         this.tools = tools;
         this.control = control;
@@ -66,6 +70,7 @@ public class GameDayService {
         this.approvals = approvals;
         this.reports = reports;
         this.evidence = evidence;
+        this.knowledge = knowledge;
         this.props = props;
     }
 
@@ -77,7 +82,7 @@ public class GameDayService {
      * @param mode       "gameday" (inject a fault) or "investigate" (diagnose whatever is happening now)
      * @param cleanStart GameDay only: remove faults and restore default settings first, so earlier runs can't skew this one
      */
-    public boolean start(String mode, String goal, boolean cleanStart) {
+    public boolean start(String mode, String goal, boolean cleanStart, boolean useRunbooks) {
         if (!running.compareAndSet(false, true)) {
             return false;
         }
@@ -85,6 +90,7 @@ public class GameDayService {
         timeline.clear();
         runner.submit(() -> {
             GameDayRecord record = new GameDayRecord(mode, goal);
+            record.useRunbooks = useRunbooks;
             try {
                 if (cleanStart && !"investigate".equals(mode)) {
                     control.reset();
@@ -179,7 +185,10 @@ public class GameDayService {
         timeline.emit("step", "Findings", findings, null);
 
         checkCancelled();
-        Diagnosis d = sanitize(structured(r, "diagnose", Prompts.DIAGNOSE, "Investigation findings:\n" + findings, Diagnosis.class));
+        String guidance = retrieveRunbooks(r, findings, pack);
+        Set<String> citable = r.runbooks.stream().map(KnowledgeBase.Hit::id).collect(Collectors.toSet());
+        Diagnosis d = sanitize(structured(r, "diagnose", Prompts.DIAGNOSE, "Investigation findings:\n" + findings + guidance, Diagnosis.class),
+                citable);
         r.diagnosis = d;
         timeline.emit("step", "Diagnosis: " + d.category(), d.rootCause(), d);
 
@@ -197,7 +206,7 @@ public class GameDayService {
             Diagnosis refined = sanitize(structured(r, "refine", Prompts.REFINE, "Original findings:\n" + findings
                     + "\nFix applied: " + describeFix(fix)
                     + "\nCustomer health under the same fault after that fix: " + r.verified
-                    + "\nCurrent checkout config: " + tools.call("get_config", Map.of()), Diagnosis.class));
+                    + "\nCurrent checkout config: " + tools.call("get_config", Map.of()) + guidance, Diagnosis.class), citable);
             timeline.emit("step", "Refined fix", refined.rootCause(), refined);
             if (sameChanges(refined.fix(), fix)) {
                 timeline.emit("warning", "No better fix proposed", "The refined fix repeats the first one, so it is not applied again. "
@@ -429,7 +438,35 @@ public class GameDayService {
         return new ExperimentPlan(p.hypothesis(), p.faultType(), target, latency, duration, abort, p.successCriteria());
     }
 
-    static Diagnosis sanitize(Diagnosis d) {
+    /**
+     * Retrieves runbook and incident excerpts for the evidence and findings. Returns the prompt
+     * block (empty when runbooks are off or unavailable) and records the hits on the run.
+     */
+    private String retrieveRunbooks(GameDayRecord r, String findings, String pack) {
+        if (!r.useRunbooks) {
+            timeline.emit("step", "Runbooks off", "This run diagnoses without the knowledge base (baseline).", null);
+            return "";
+        }
+        if (!knowledge.ready()) {
+            timeline.emit("warning", "Runbooks unavailable", knowledge.status(), null);
+            return "";
+        }
+        int logs = pack.indexOf("checkout log lines");
+        String query = findings + "\n" + (logs >= 0 ? pack.substring(logs) : "");
+        List<KnowledgeBase.Hit> hits = knowledge.search(query, props.ragTopK());
+        r.runbooks = hits;
+        timeline.emit("step", "Runbooks retrieved", hits.stream().map(h -> h.id() + "  (score " + h.score() + ")").collect(Collectors.joining("\n")),
+                Map.of("hits", hits.stream().map(h -> Map.of("id", h.id(), "score", h.score())).toList()));
+        StringBuilder block = new StringBuilder("\n\nRunbook excerpts (the team's approved guidance):\n");
+        for (KnowledgeBase.Hit h : hits) {
+            block.append("\n[").append(h.id()).append("]\n").append(h.text()).append('\n');
+        }
+        return block.toString();
+    }
+
+    static Diagnosis sanitize(Diagnosis d, Set<String> citable) {
+        List<String> citations = d.citations() == null ? List.of()
+                : d.citations().stream().filter(c -> c != null && citable.contains(c.strip())).map(String::strip).distinct().toList();
         String category = Models.CATEGORIES.contains(d.category()) ? d.category() : "no_fault";
         List<FixStep> fix = new ArrayList<>();
         for (FixStep s : d.fix() == null ? List.<FixStep>of() : d.fix()) {
@@ -441,7 +478,7 @@ public class GameDayService {
             fix.clear();
         }
         return new Diagnosis(d.customerImpact(), d.rootCause(), category, d.evidence() == null ? List.of() : d.evidence(), fix,
-                d.confidence() == null ? "low" : d.confidence());
+                d.confidence() == null ? "low" : d.confidence(), citations);
     }
 
     static boolean contained(JsonNode s) {

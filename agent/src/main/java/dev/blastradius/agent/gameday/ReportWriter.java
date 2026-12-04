@@ -81,6 +81,18 @@ public class ReportWriter {
             }
             md.append("\n");
         }
+        md.append("\n## Runbooks\n\n");
+        if (!r.useRunbooks) {
+            md.append("Off for this run (baseline without the knowledge base).\n");
+        } else if (r.runbooks.isEmpty()) {
+            md.append("None retrieved.\n");
+        } else {
+            List<String> cited = r.diagnosis == null || r.diagnosis.citations() == null ? List.of() : r.diagnosis.citations();
+            md.append("| Excerpt | Score | Cited |\n|---|---|---|\n");
+            for (var h : r.runbooks) {
+                md.append("| `").append(h.id()).append("` | ").append(h.score()).append(" | ").append(cited.contains(h.id()) ? "yes" : "").append(" |\n");
+            }
+        }
         md.append("\n## Model usage\n\n").append(r.usage.summary()).append("\n\n| Step | Prompt tokens | Completion tokens | Time |\n|---|---|---|---|\n");
         for (ModelUsage.Call c : r.usage.calls()) {
             md.append("| ").append(c.step()).append(" | ").append(c.promptTokens()).append(" | ").append(c.completionTokens())

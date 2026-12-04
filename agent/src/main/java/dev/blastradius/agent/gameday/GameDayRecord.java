@@ -7,6 +7,7 @@ import java.util.List;
 import dev.blastradius.agent.gameday.Models.Diagnosis;
 import dev.blastradius.agent.gameday.Models.ExperimentPlan;
 import dev.blastradius.agent.gameday.Models.FixStep;
+import dev.blastradius.agent.knowledge.KnowledgeBase;
 import tools.jackson.databind.JsonNode;
 
 /** What happened in one run, collected as it goes, for the report and the evals. */
@@ -16,6 +17,8 @@ final class GameDayRecord {
     final String goal;
     final Instant startedAt = Instant.now();
     final ModelUsage usage = new ModelUsage();
+    boolean useRunbooks = true;
+    List<KnowledgeBase.Hit> runbooks = List.of();
     JsonNode baseline;
     ExperimentPlan plan;
     String faultId;

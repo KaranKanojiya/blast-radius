@@ -5,7 +5,7 @@ MVN_FLAGS ?= -B -q
 COMPOSE   := docker compose -f infra/docker-compose.yml
 MODEL     ?= qwen3:4b-instruct
 
-.PHONY: help build test up down mcp agent start stop status reset logs
+.PHONY: help build test up down mcp agent start stop status reset logs rag-eval
 
 help:  ## show this help
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
@@ -49,6 +49,11 @@ status:  ## what is running
 
 reset:  ## remove all faults and restore the shop's defaults
 	curl -s -X POST localhost:8090/api/reset >/dev/null && echo "shop reset"
+
+rag-eval:  ## retrieval quality (hit@1, recall@3/5, MRR) for vector, keyword and hybrid search; needs the agent running
+	@curl -sf localhost:8080/api/kb/eval | python3 -c "import sys,json; r=json.load(sys.stdin); \
+	print(f\"{r['queries']} labelled queries\"); print(f\"{'method':<15} {'hit@1':<7}{'R@3':<7}{'R@5':<7}MRR\"); \
+	[print(f\"{x['method']:<15} {x['hitAt1']:<7}{x['recallAt3']:<7}{x['recallAt5']:<7}{x['mrr']}\") for x in r['rows']]"
 
 logs:  ## follow the agent and MCP server logs
 	tail -f .run/*.log
