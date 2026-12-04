@@ -170,3 +170,7 @@ Makefile       build, start, stop, status, reset
 - [ ] Runbook RAG: runbooks and past incidents in pgvector, hybrid search, citations, recall@k
 - [ ] Evals: 8 scenarios incl. a red herring, baseline vs RAG, replay mode for CI
 - [ ] Docs in the [Skillet](https://github.com/KaranKanojiya/skillet) layout, OpenAI-compatible model switch, CI
+
+## License
+
+MIT
