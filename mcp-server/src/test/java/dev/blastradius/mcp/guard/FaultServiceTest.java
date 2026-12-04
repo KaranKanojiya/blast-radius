@@ -160,6 +160,17 @@ class FaultServiceTest {
     }
 
     @Test
+    void clearingHistoryResetsTheRateWindowButNeverWhileAFaultIsActive() {
+        for (int i = 0; i < 5; i++) {
+            faults.remove(faults.injectOutage("payments", 60, null).id(), "test");
+        }
+        assertThatThrownBy(() -> faults.injectOutage("payments", 60, null)).hasMessageContaining("rate limit");
+        faults.clearHistory();
+        faults.injectOutage("payments", 60, null);
+        assertThatThrownBy(faults::clearHistory).hasMessageContaining("stop the active fault");
+    }
+
+    @Test
     void killSwitchResetsEverything() {
         faults.injectOutage("postgres", 60, null);
         faults.stopAll("test");

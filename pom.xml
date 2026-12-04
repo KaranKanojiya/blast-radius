@@ -21,6 +21,7 @@
   <modules>
     <module>shop</module>
     <module>mcp-server</module>
+    <module>agent</module>
   </modules>
 
   <properties>

@@ -1,0 +1,447 @@
+package dev.blastradius.agent.gameday;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.stereotype.Service;
+
+import dev.blastradius.agent.AgentProperties;
+import dev.blastradius.agent.gameday.Models.Diagnosis;
+import dev.blastradius.agent.gameday.Models.ExperimentPlan;
+import dev.blastradius.agent.gameday.Models.FixStep;
+import dev.blastradius.agent.timeline.ApprovalGate;
+import dev.blastradius.agent.timeline.Timeline;
+import dev.blastradius.agent.tools.ControlClient;
+import dev.blastradius.agent.tools.McpTools;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Runs a GameDay as a fixed sequence of steps with the model doing the reasoning inside each:
+ *
+ * <pre>
+ *  steady state -> plan (model) -> APPROVE -> inject -> observe -> investigate (model + read-only tools)
+ *  -> diagnose (model) -> APPROVE fix -> apply -> verify -> clean up -> report
+ * </pre>
+ *
+ * The order is enforced in code, so a small local model can't skip the approval or the
+ * verification. Changes to the system happen only here, never inside a model tool call.
+ */
+@Service
+public class GameDayService {
+
+    private static final Logger log = LoggerFactory.getLogger(GameDayService.class);
+    private static final List<String> FIX_KEYS = List.of("payments.timeout-ms", "payments.circuit-breaker.enabled", "payments.retries", "flags.pricing-v2");
+
+    private final ChatClient chat;
+    private final McpTools tools;
+    private final ControlClient control;
+    private final Timeline timeline;
+    private final ApprovalGate approvals;
+    private final ReportWriter reports;
+    private final EvidenceCollector evidence;
+    private final AgentProperties props;
+    private final ExecutorService runner = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean running = new AtomicBoolean();
+    private volatile boolean cancelled;
+
+    public GameDayService(ChatClient.Builder chat, McpTools tools, ControlClient control, Timeline timeline,
+            ApprovalGate approvals, ReportWriter reports, EvidenceCollector evidence, AgentProperties props) {
+        this.chat = chat.build();
+        this.tools = tools;
+        this.control = control;
+        this.timeline = timeline;
+        this.approvals = approvals;
+        this.reports = reports;
+        this.evidence = evidence;
+        this.props = props;
+    }
+
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    /** @param mode "gameday" (inject a fault) or "investigate" (diagnose whatever is happening now) */
+    public boolean start(String mode, String goal) {
+        if (!running.compareAndSet(false, true)) {
+            return false;
+        }
+        cancelled = false;
+        timeline.clear();
+        runner.submit(() -> {
+            GameDayRecord record = new GameDayRecord(mode, goal);
+            try {
+                if ("investigate".equals(mode)) {
+                    investigateRun(record);
+                } else {
+                    gameDayRun(record);
+                }
+            } catch (CancellationException e) {
+                record.outcome = "stopped";
+                timeline.emit("warning", "Stopped", "The GameDay was stopped by the operator.", null);
+            } catch (RuntimeException e) {
+                log.error("GameDay failed", e);
+                record.outcome = "failed: " + e.getMessage();
+                timeline.emit("warning", "GameDay failed", e.getMessage(), null);
+            } finally {
+                try {
+                    String name = reports.write(record, summary(record));
+                    timeline.emit("done", "Report written", name, Map.of("report", name, "outcome", record.outcome));
+                } catch (RuntimeException e) {
+                    log.error("report failed", e);
+                }
+                running.set(false);
+            }
+        });
+        return true;
+    }
+
+    public void stop() {
+        cancelled = true;
+        approvals.cancelAll();
+        control.stop();
+    }
+
+    // ── the two runs ───────────────────────────────────────────────────────
+
+    private void gameDayRun(GameDayRecord r) {
+        timeline.emit("step", "GameDay started", r.goal, Map.of("mode", "gameday"));
+        r.baseline = measure("Steady state before the experiment");
+
+        ExperimentPlan plan = validate(structured(Prompts.PLAN,
+                "User question: " + r.goal + "\nCurrent steady state: " + r.baseline, ExperimentPlan.class));
+        r.plan = plan;
+        timeline.emit("step", "Experiment plan", describe(plan), plan);
+        if (!approvals.request("Approve this experiment?", describe(plan), plan)) {
+            r.outcome = "experiment declined";
+            return;
+        }
+        checkCancelled();
+        r.faultId = inject(plan);
+        observe(props.observeSeconds(), "Observing the system under the fault");
+        r.during = measure("Customer impact during the fault");
+
+        diagnoseAndFix(r, "A GameDay experiment is running: " + describe(plan) + "\nExplain how the system responded and why.");
+        cleanUp(r);
+        r.after = measure("Steady state after clean-up");
+        if (r.outcome == null) {
+            r.outcome = "completed";
+        }
+    }
+
+    private void investigateRun(GameDayRecord r) {
+        timeline.emit("step", "Investigation started", r.goal, Map.of("mode", "investigate"));
+        r.during = measure("Customer health now");
+        diagnoseAndFix(r, "Reported symptom: " + r.goal + "\nFind out whether customers are affected and why.");
+        if (r.outcome == null) {
+            r.outcome = "completed";
+        }
+    }
+
+    private void diagnoseAndFix(GameDayRecord r, String context) {
+        checkCancelled();
+        String pack = evidence.collect();
+        r.evidence = pack;
+        timeline.emit("step", "Evidence collected", pack, null);
+
+        checkCancelled();
+        timeline.emit("step", "Investigating", "The model reads the evidence and may call up to " + props.maxToolCalls()
+                + " more read-only tools.", null);
+        String findings = clean(chat.prompt().system(Prompts.INVESTIGATE)
+                .user(context + "\n\nEvidence collected just now:\n" + pack)
+                .toolCallbacks(tools.readOnlyForModel(props.maxToolCalls()))
+                .options(OllamaChatOptions.builder().temperature(0.0).disableThinking())
+                .call().content());
+        r.findings = findings;
+        timeline.emit("step", "Findings", findings, null);
+
+        checkCancelled();
+        Diagnosis d = sanitize(structured(Prompts.DIAGNOSE, "Investigation findings:\n" + findings, Diagnosis.class));
+        r.diagnosis = d;
+        timeline.emit("step", "Diagnosis: " + d.category(), d.rootCause(), d);
+
+        // Apply, verify, and if the impact is not contained, let the model refine the fix once.
+        List<FixStep> fix = d.fix();
+        for (int round = 1; round <= 2 && !fix.isEmpty(); round++) {
+            if (!applyAndVerify(r, fix, round)) {
+                return;
+            }
+            if (r.fixWorked || round == 2) {
+                return;
+            }
+            checkCancelled();
+            timeline.emit("step", "Refining the fix", "The first fix did not contain the impact; asking the model why and for a stronger one.", null);
+            Diagnosis refined = sanitize(structured(Prompts.REFINE, "Original findings:\n" + findings
+                    + "\nFix applied: " + describeFix(fix)
+                    + "\nCustomer health under the same fault after that fix: " + r.verified
+                    + "\nCurrent checkout config: " + tools.call("get_config", Map.of()), Diagnosis.class));
+            timeline.emit("step", "Refined fix", refined.rootCause(), refined);
+            if (sameChanges(refined.fix(), fix)) {
+                timeline.emit("warning", "No better fix proposed", "The refined fix repeats the first one, so it is not applied again. "
+                        + "A human should take it from here.", null);
+                r.outcome = "fix not contained; no better fix proposed";
+                return;
+            }
+            fix = refined.fix();
+        }
+    }
+
+    static boolean sameChanges(List<FixStep> a, List<FixStep> b) {
+        return a.stream().map(s -> s.key() + "=" + s.value()).sorted().toList()
+                .equals(b.stream().map(s -> s.key() + "=" + s.value()).sorted().toList());
+    }
+
+    /** One fix round: approval, config changes, fault (re)injection if needed, verification. False if declined. */
+    private boolean applyAndVerify(GameDayRecord r, List<FixStep> fix, int round) {
+        boolean faultStillActive = activeFaultId() != null;
+        String verifyNote = r.plan == null || faultStillActive ? ""
+                : " The fault has already ended, so the same fault will be injected again to verify the fix.";
+        String title = round == 1 ? "Apply this fix?" : "Apply the refined fix?";
+        if (!approvals.request(title, describeFix(fix) + verifyNote, fix)) {
+            r.outcome = round == 1 ? "fix declined" : "refined fix declined";
+            return false;
+        }
+        for (FixStep step : fix) {
+            checkCancelled();
+            String result = tools.call("set_config", Map.of("key", step.key(), "value", step.value()));
+            timeline.emit("result", "set_config " + step.key() + " = " + step.value(), result, step);
+            r.appliedFixes.add(step);
+        }
+        r.fixApplied = true;
+        if (r.plan != null && !faultStillActive) {
+            try {
+                r.faultId = inject(r.plan);
+            } catch (RuntimeException e) {
+                timeline.emit("warning", "Could not re-inject the fault to verify", e.getMessage(), null);
+                r.outcome = "fix applied but not verified: " + e.getMessage();
+                return false;
+            }
+        }
+        observe(props.verifySeconds(), "Verifying the fix");
+        r.verified = measure("Customer health after the fix");
+        r.pendingShare = pendingShare();
+        r.fixWorked = contained(r.verified);
+        String health = "error rate " + pct(r.verified.path("error_rate").asDouble()) + ", p95 " + r.verified.path("p95_latency_ms").asLong() + " ms";
+        String verdict;
+        if (!r.fixWorked) {
+            verdict = "Fix did not contain the impact";
+        } else if (r.pendingShare > 0.5) {
+            verdict = "Impact contained in degraded mode";
+            health += ". " + pct(r.pendingShare) + " of orders were accepted as pending (not charged yet): customers are fine, "
+                    + "but the dependency is still effectively down for checkout.";
+        } else {
+            verdict = "Fix verified";
+        }
+        timeline.emit("step", verdict, health, r.verified);
+        return true;
+    }
+
+    /** Share of orders stored as "pending" (circuit-breaker fallback) over the last 30 s. */
+    private double pendingShare() {
+        double pending = 0;
+        double total = 0;
+        for (JsonNode s : tools.callJson("query_metric", Map.of("name", "order_outcomes_rps", "window", "30s"))) {
+            double v = s.path("value").asDouble();
+            total += v;
+            if (s.path("labels").asString().contains("pending")) {
+                pending += v;
+            }
+        }
+        return total == 0 ? 0 : pending / total;
+    }
+
+    // ── steps ──────────────────────────────────────────────────────────────
+
+    private JsonNode measure(String title) {
+        JsonNode s = tools.callJson("get_steady_state", Map.of());
+        timeline.emit("result", title, "error rate " + pct(s.path("error_rate").asDouble()) + ", p95 " + s.path("p95_latency_ms").asLong()
+                + " ms, " + s.path("throughput_rps").asDouble() + " req/s", s);
+        return s;
+    }
+
+    private String inject(ExperimentPlan p) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        String tool;
+        switch (p.faultType()) {
+            case "latency" -> {
+                tool = "inject_latency";
+                args.put("target", p.target());
+                args.put("latency_ms", p.latencyMs());
+            }
+            case "outage" -> {
+                tool = "inject_outage";
+                args.put("target", p.target());
+            }
+            case "connection_reset" -> {
+                tool = "inject_connection_reset";
+                args.put("target", p.target());
+            }
+            case "bad_flag" -> {
+                tool = "inject_bad_flag";
+                args.put("flag", p.target());
+            }
+            default -> throw new IllegalStateException("unknown fault type " + p.faultType());
+        }
+        args.put("duration_seconds", p.durationSeconds());
+        args.put("abort_error_rate", p.abortErrorRate());
+        JsonNode fault = tools.callJson(tool, args);
+        String id = fault.path("id").asString();
+        timeline.emit("result", "Fault " + id + " injected", p.faultType() + " on " + p.target() + ", expires " + fault.path("expiresAt").asString(), fault);
+        return id;
+    }
+
+    private void observe(int seconds, String title) {
+        timeline.emit("step", title, seconds + " seconds", Map.of("seconds", seconds));
+        long until = System.currentTimeMillis() + seconds * 1000L;
+        while (System.currentTimeMillis() < until) {
+            checkCancelled();
+            sleep(500);
+        }
+    }
+
+    private void cleanUp(GameDayRecord r) {
+        String active = activeFaultId();
+        if (active != null) {
+            tools.call("remove_fault", Map.of("fault_id", active));
+            timeline.emit("result", "Fault " + active + " removed", "The dependency is back to normal.", null);
+        } else if (r.faultId != null) {
+            JsonNode faults = tools.callJson("list_faults", Map.of());
+            for (JsonNode f : faults.path("history")) {
+                if (r.faultId.equals(f.path("id").asString())) {
+                    r.faultEnd = f.path("status").asString() + ": " + f.path("endReason").asString();
+                    timeline.emit("warning", "Fault " + r.faultId + " already ended", r.faultEnd, f);
+                }
+            }
+        }
+        observe(35, "Letting the system recover");
+    }
+
+    private String activeFaultId() {
+        JsonNode active = tools.callJson("list_faults", Map.of()).path("active");
+        return active.isObject() ? active.path("id").asString() : null;
+    }
+
+    // ── model calls ────────────────────────────────────────────────────────
+
+    private <T> T structured(String system, String user, Class<T> type) {
+        BeanOutputConverter<T> converter = new BeanOutputConverter<>(type);
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            String content = chat.prompt().system(system).user(user + "\n\n" + converter.getFormat())
+                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking().format(converter.getJsonSchemaMap()))
+                    .call().content();
+            try {
+                return converter.convert(clean(content));
+            } catch (RuntimeException e) {
+                last = e;
+                timeline.emit("warning", "Model output was not valid JSON", "Retrying once.", null);
+            }
+        }
+        throw new IllegalStateException("model did not return a valid " + type.getSimpleName(), last);
+    }
+
+    /** Reasoning models may prepend a scratchpad; keep only the answer. */
+    static String clean(String content) {
+        if (content == null) {
+            return "";
+        }
+        int end = content.lastIndexOf("</think>");
+        return (end >= 0 ? content.substring(end + "</think>".length()) : content).replace("<think>", "").strip();
+    }
+
+    private String summary(GameDayRecord r) {
+        try {
+            return clean(chat.prompt().system(Prompts.SUMMARY).user(r.toFacts())
+                    .options(OllamaChatOptions.builder().temperature(0.0).disableThinking()).call().content());
+        } catch (RuntimeException e) {
+            return "Summary unavailable: " + e.getMessage();
+        }
+    }
+
+    // ── validation ─────────────────────────────────────────────────────────
+
+    static ExperimentPlan validate(ExperimentPlan p) {
+        if (!Models.FAULT_TYPES.contains(p.faultType())) {
+            throw new IllegalStateException("plan has unknown fault type '" + p.faultType() + "'");
+        }
+        String target = "bad_flag".equals(p.faultType()) ? "pricing-v2" : p.target();
+        if (!"bad_flag".equals(p.faultType()) && !List.of("payments", "postgres").contains(target)) {
+            throw new IllegalStateException("plan targets '" + target + "', which is not payments or postgres");
+        }
+        Integer latency = "latency".equals(p.faultType()) ? clamp(p.latencyMs() == null ? 2000 : p.latencyMs(), 50, 5000) : null;
+        int duration = clamp(p.durationSeconds(), 120, 240);
+        double abort = Math.min(0.5, Math.max(0.1, p.abortErrorRate()));
+        return new ExperimentPlan(p.hypothesis(), p.faultType(), target, latency, duration, abort, p.successCriteria());
+    }
+
+    static Diagnosis sanitize(Diagnosis d) {
+        String category = Models.CATEGORIES.contains(d.category()) ? d.category() : "no_fault";
+        List<FixStep> fix = new ArrayList<>();
+        for (FixStep s : d.fix() == null ? List.<FixStep>of() : d.fix()) {
+            if (s != null && FIX_KEYS.contains(s.key()) && s.value() != null) {
+                fix.add(s);
+            }
+        }
+        if ("no_fault".equals(category)) {
+            fix.clear();
+        }
+        return new Diagnosis(d.customerImpact(), d.rootCause(), category, d.evidence() == null ? List.of() : d.evidence(), fix,
+                d.confidence() == null ? "low" : d.confidence());
+    }
+
+    static boolean contained(JsonNode s) {
+        return s.path("error_rate").asDouble() < 0.05 && s.path("p95_latency_ms").asLong() < 1000;
+    }
+
+    static String describe(ExperimentPlan p) {
+        String what = switch (p.faultType()) {
+            case "latency" -> p.latencyMs() + " ms latency on " + p.target();
+            case "outage" -> "outage of " + p.target();
+            case "connection_reset" -> "connection resets to " + p.target();
+            default -> "turn on feature flag " + p.target();
+        };
+        return "Inject " + what + " for " + p.durationSeconds() + " s. Abort automatically above " + pct(p.abortErrorRate())
+                + " customer errors. Hypothesis: " + p.hypothesis();
+    }
+
+    static String describeFix(List<FixStep> fix) {
+        StringBuilder sb = new StringBuilder();
+        for (FixStep s : fix) {
+            sb.append("Set ").append(s.key()).append(" = ").append(s.value()).append(" (").append(s.reason()).append("). ");
+        }
+        return sb.toString().trim();
+    }
+
+    static String pct(double v) {
+        return Math.round(v * 1000) / 10.0 + "%";
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private void checkCancelled() {
+        if (cancelled) {
+            throw new CancellationException();
+        }
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException();
+        }
+    }
+}

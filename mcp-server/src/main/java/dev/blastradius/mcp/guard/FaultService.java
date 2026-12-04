@@ -125,6 +125,15 @@ public class FaultService {
         audit.record("stop_all", Map.of(), "ok", reason);
     }
 
+    /** Operator reset between GameDays or eval runs: forget past faults, which also resets the rate-limit window. */
+    public synchronized void clearHistory() {
+        if (active != null) {
+            throw new GuardrailViolation("stop the active fault before clearing history");
+        }
+        history.clear();
+        audit.record("clear_history", Map.of(), "ok", "operator reset");
+    }
+
     public synchronized Optional<Fault> active() {
         return Optional.ofNullable(active);
     }

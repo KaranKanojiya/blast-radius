@@ -1,0 +1,39 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: blast-radius-agent
+  ai:
+    ollama:
+      base-url: ${OLLAMA_HOST:http://localhost:11434}
+      chat:
+        options:
+          # qwen3:4b-instruct: same 4B Qwen3 family as qwen3:4b, without forced thinking (3 s vs 30-80 s per call here).
+          model: ${BR_MODEL:qwen3:4b-instruct}
+          temperature: 0.0
+    mcp:
+      client:
+        name: blast-radius-agent
+        type: sync
+        request-timeout: 60s
+        streamable-http:
+          connections:
+            blast-radius:
+              url: ${BR_MCP_URL:http://localhost:8090}
+              endpoint: /mcp
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+blast-radius:
+  agent:
+    control-url: ${BR_MCP_URL:http://localhost:8090}
+    observe-seconds: 30
+    verify-seconds: 30
+    max-tool-calls: 3
+    approval-timeout-minutes: 10
+    reports-dir: ${BR_REPORTS_DIR:reports}

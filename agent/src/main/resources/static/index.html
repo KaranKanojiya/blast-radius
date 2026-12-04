@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blast Radius · GameDay console</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">◎</span>
+    <div>
+      <h1>Blast Radius</h1>
+      <p>Let an agent run your GameDay: break it, diagnose it, approve the fix.</p>
+    </div>
+  </div>
+  <div class="status">
+    <span id="run-pill" class="pill idle">Idle</span>
+    <span id="fault-pill" class="pill quiet">No active fault</span>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <section class="card">
+      <h2>Start</h2>
+      <div class="segmented" role="radiogroup" aria-label="Mode">
+        <label><input type="radio" name="mode" value="gameday" checked> GameDay</label>
+        <label><input type="radio" name="mode" value="investigate"> Investigate</label>
+      </div>
+      <p id="mode-help" class="help">The agent plans one fault, asks you to approve it, injects it, diagnoses the impact and proposes a fix.</p>
+      <label for="goal" class="sr-only">Question</label>
+      <textarea id="goal" rows="3" maxlength="500">What happens to checkout when payments gets slow?</textarea>
+      <div id="presets" class="presets"></div>
+      <button id="start" class="primary">Start</button>
+    </section>
+
+    <section class="card">
+      <h2>Live customer health</h2>
+      <div class="metrics">
+        <div class="metric"><span class="label">Error rate</span><span id="m-error" class="value">–</span><svg id="s-error" class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-label="Error rate trend"></svg></div>
+        <div class="metric"><span class="label">p95 latency</span><span id="m-p95" class="value">–</span><svg id="s-p95" class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-label="Latency trend"></svg></div>
+        <div class="metric"><span class="label">Throughput</span><span id="m-rps" class="value">–</span></div>
+        <div class="metric"><span class="label">Busy threads</span><span id="m-threads" class="value">–</span></div>
+      </div>
+      <dl id="config" class="config"></dl>
+    </section>
+
+    <section class="card">
+      <h2>Safety</h2>
+      <p class="help">The MCP server enforces these whatever the model asks: allowlisted targets, one fault at a time, max 5 minutes, auto-rollback on the abort threshold, rate limit.</p>
+      <div class="row">
+        <button id="stop" class="danger">Stop GameDay</button>
+        <button id="reset" class="ghost">Reset shop</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Reports</h2>
+      <ul id="reports" class="reports"><li class="help">No reports yet.</li></ul>
+    </section>
+  </aside>
+
+  <section class="timeline-wrap">
+    <h2>Timeline</h2>
+    <ol id="timeline" class="timeline">
+      <li class="empty">Start a GameDay to see each step here: the plan, every tool call, approvals, the diagnosis and the verification.</li>
+    </ol>
+  </section>
+</main>
+
+<dialog id="report-dialog">
+  <div class="dialog-head"><h2 id="report-title">Report</h2><button id="report-close" class="ghost">Close</button></div>
+  <pre id="report-body"></pre>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

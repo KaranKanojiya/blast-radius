@@ -6,3 +6,4 @@ target/
 .env
 reports/*.md
 !reports/.gitkeep
+.run/
