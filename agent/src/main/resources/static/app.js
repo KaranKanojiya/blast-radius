@@ -22,6 +22,8 @@ const HELP = {
 const KIND_LABEL = { step: "step", tool: "tool", result: "result", approval: "approval", decision: "decision", warning: "warning", done: "done" };
 
 let mode = "gameday";
+const PARAMS = new URLSearchParams(location.search);
+const SNAPSHOT = PARAMS.has("snapshot");
 const history = { error: [], p95: [] };
 
 function el(tag, cls, text) {
@@ -119,7 +121,7 @@ function addEvent(ev) {
     loadReports();
   }
   list.append(li);
-  li.scrollIntoView({ block: "end", behavior: "smooth" });
+  if (!SNAPSHOT) li.scrollIntoView({ block: "end", behavior: "smooth" });
 }
 
 function connect() {
@@ -209,9 +211,15 @@ async function openReport(name) {
 $("report-close").onclick = () => $("report-dialog").close();
 
 renderPresets();
-if (new URLSearchParams(location.search).has("snapshot")) {
-  // Static render (no live stream), e.g. for headless screenshots.
-  fetch("/api/timeline").then((r) => r.json()).then((events) => events.forEach(addEvent));
+if (SNAPSHOT) {
+  // Static render (no live stream), e.g. for headless screenshots. ?focus=<title prefix> starts the timeline at that step.
+  fetch("/api/timeline").then((r) => r.json()).then((events) => {
+    events.forEach(addEvent);
+    const focus = PARAMS.get("focus");
+    const items = [...document.querySelectorAll("#timeline .ev")];
+    const at = focus ? items.findIndex((e) => e.querySelector(".title")?.textContent.startsWith(focus)) : -1;
+    items.slice(0, Math.max(at, 0)).forEach((e) => e.remove());
+  });
 } else {
   connect();
   setInterval(poll, 3000);

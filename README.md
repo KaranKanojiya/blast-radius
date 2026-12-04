@@ -68,7 +68,9 @@ flowchart LR
 
 ## The interactive dashboard
 
-Open **http://localhost:8080** after `make start`. The console is a single page with no external scripts, so it works offline and behind a corporate proxy.
+Open **http://localhost:8080** after `make start`. The console is a single page with no external scripts, so it works offline and behind a corporate proxy. **Step-by-step walkthrough of a full GameDay with screenshots: [docs/CONSOLE.md](docs/CONSOLE.md).**
+
+![GameDay console](docs/images/console-overview.png)
 
 | Area | What it does |
 |---|---|
