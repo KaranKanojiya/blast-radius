@@ -59,7 +59,7 @@ sequenceDiagram
     A->>M: what is going on? (evidence + up to 3 tool calls)
     A->>A: retrieve runbooks for these symptoms
     A->>M: diagnose, cite the runbooks
-    M-->>A: dependency_latency; fix: 800 ms timeout + breaker
+    M-->>A: dependency_latency, fix: 800 ms timeout + breaker
     A->>You: approve this fix?
     You-->>A: approve
     A->>S: set_config(...) x2
