@@ -40,6 +40,8 @@
 |---|---|---|---|
 | [What it is](#what-it-is) · [Dashboard](#the-interactive-dashboard) | [Quick start](#quick-start) · [Requirements](#minimum-system-requirements) · [Setup guide](docs/SETUP.md) | [Evals](#evals) · [Runbook RAG](#runbook-rag) · [Token usage](#model-and-token-usage) | [Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [All docs](#documentation) |
 
+![GameDay console: live customer health, the agent's timeline and approval cards](docs/images/console-overview.png)
+
 ## What it is
 
 A GameDay is a planned chaos-engineering exercise: a team breaks one thing on purpose, watches what customers would feel, and learns how to make the system survive it. Blast Radius lets an AI agent run that loop on a small local shop, with a human approving every change:
@@ -80,7 +82,7 @@ flowchart LR
 
 Open **http://localhost:8080** after `make start`. The console is a single page with no external scripts, so it works offline and behind a corporate proxy. **Step-by-step walkthrough of a full GameDay with screenshots: [docs/CONSOLE.md](docs/CONSOLE.md).**
 
-![GameDay console](docs/images/console-overview.png)
+![The agent's diagnosis of a bad deploy, and its fix waiting for approval](docs/images/console-diagnosis.png)
 
 | Area | What it does |
 |---|---|
@@ -261,6 +263,10 @@ Makefile       doctor, build, start, stop, status, reset, rag-eval, eval
 - [x] Evals: 4 scenarios incl. a red herring, with and without runbooks, scored in code
 - [x] Docs, `make doctor`, CI
 - [ ] Next ideas: OpenAI-compatible model switch, repeated eval runs for variance, a database-latency scenario
+
+## Author
+
+Designed and built by **Karan Kanojiya** ([GitHub](https://github.com/KaranKanojiya)). Other projects: [Skillet](https://github.com/KaranKanojiya/skillet) (MCP Skills, Python and Java) and [Tier Zero](https://github.com/KaranKanojiya/tier-zero) (support agent with permission-aware RAG, LangGraph and a Java MCP backend).
 
 ## License
 
